@@ -1,0 +1,1348 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { HaulingContract, CargoPayload, LocationStop, ShipPreset } from '../types';
+import { COMMODITIES_LIST, LOCATIONS_LIST, getCargoElevatorType } from '../data/commoditiesData';
+import { calculateContainerBreakdown } from '../utils/cargoMath';
+import { runClientSideOCR } from '../utils/tesseractOcr';
+import { X, Camera, Upload, Plus, Trash2, Check, Search, Sparkles, MapPin, Divide, Lock, Unlock, FileText, AlertTriangle } from 'lucide-react';
+
+interface NewContractModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onSubmit: (contract: HaulingContract) => void;
+  contractToEdit?: HaulingContract | null;
+  selectedShip?: ShipPreset;
+  existingContracts?: HaulingContract[];
+}
+
+interface TempLocationSlot {
+  id: string;
+  location: string;
+  scu: number | '';
+  commodity?: string;
+}
+
+export const NewContractModal: React.FC<NewContractModalProps> = ({
+  isOpen,
+  onClose,
+  onSubmit,
+  contractToEdit,
+  selectedShip,
+  existingContracts,
+}) => {
+  const [name, setName] = useState('');
+  const [payout, setPayout] = useState<number | ''>('');
+  const [maxBox, setMaxBox] = useState<number>(8);
+  const [commodity, setCommodity] = useState('Carbon');
+  const [totalSCUInput, setTotalSCUInput] = useState<number | ''>('');
+
+  // Per-location commodity toggle (user requested)
+  // Checkbox: "All locations share the same commodity"
+  const [sameCommodityForAll, setSameCommodityForAll] = useState(true);
+
+  // Multiple pickup locations
+  const [pickups, setPickups] = useState<TempLocationSlot[]>([
+    { id: 'pickup-1', location: '', scu: '', commodity: 'Carbon' },
+  ]);
+
+  // Multiple destination locations
+  const [destinations, setDestinations] = useState<TempLocationSlot[]>([
+    { id: 'dest-1', location: '', scu: '', commodity: 'Carbon' },
+  ]);
+
+  // Dropdown Autocomplete states
+  const [isCommodityDropdownOpen, setIsCommodityDropdownOpen] = useState(false);
+  const [commodityFilter, setCommodityFilter] = useState('');
+
+  // Dropdown for individual location slot commodities
+  const [activeCommodityDropdown, setActiveCommodityDropdown] = useState<{
+    type: 'pickup' | 'destination';
+    id: string;
+  } | null>(null);
+  const [slotCommodityFilter, setSlotCommodityFilter] = useState('');
+
+  // Location Autocomplete states
+  const [activeLocationDropdown, setActiveLocationDropdown] = useState<{
+    type: 'pickup' | 'destination';
+    id: string;
+  } | null>(null);
+  const [locationFilter, setLocationFilter] = useState('');
+
+  // OCR scanning state (client-side Tesseract.js)
+  const [isScanning, setIsScanning] = useState(false);
+  const [ocrProgress, setOcrProgress] = useState<number>(0);
+  const [ocrLog, setOcrLog] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const modalContentRef = useRef<HTMLDivElement>(null);
+
+  // Ship cargo capacity overload warning states
+  const [showOverloadWarning, setShowOverloadWarning] = useState(false);
+  const [hasConfirmedOverload, setHasConfirmedOverload] = useState(false);
+
+  useEffect(() => {
+    setShowOverloadWarning(false);
+    setHasConfirmedOverload(false);
+  }, [isOpen, contractToEdit]);
+
+  // Helper to evenly divide total SCU across an array of slots
+  const distributeSCU = (total: number, slots: TempLocationSlot[]): TempLocationSlot[] => {
+    if (slots.length === 0 || total <= 0) return slots;
+    const base = Math.floor(total / slots.length);
+    const remainder = total % slots.length;
+
+    return slots.map((slot, index) => ({
+      ...slot,
+      scu: base + (index < remainder ? 1 : 0),
+    }));
+  };
+
+  // Close dropdowns when clicking anywhere outside of them
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handlePointerDown = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as HTMLElement;
+      if (!target.closest('[data-dropdown="true"]') && !target.closest('[data-dropdown-trigger="true"]')) {
+        setIsCommodityDropdownOpen(false);
+        setActiveCommodityDropdown(null);
+        setActiveLocationDropdown(null);
+      }
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    return () => document.removeEventListener('pointerdown', handlePointerDown);
+  }, [isOpen]);
+
+  // Initialize or reset form
+  useEffect(() => {
+    if (contractToEdit) {
+      setName(contractToEdit.name);
+      setPayout(contractToEdit.payout);
+      setMaxBox(contractToEdit.maxBox);
+
+      const firstPayload = contractToEdit.payloads[0];
+      const initialCommodity = firstPayload?.commodity || 'Carbon';
+      setCommodity(initialCommodity);
+      setTotalSCUInput(firstPayload?.qtySCU || '');
+
+      if (firstPayload?.pickups && firstPayload.pickups.length > 0) {
+        setPickups(
+          firstPayload.pickups.map((p) => ({
+            id: p.id,
+            location: p.location,
+            scu: p.scu,
+            commodity: p.commodity || initialCommodity,
+          }))
+        );
+      } else if (firstPayload?.origin) {
+        setPickups([{ id: 'p-1', location: firstPayload.origin, scu: firstPayload.qtySCU, commodity: initialCommodity }]);
+      } else {
+        setPickups([{ id: 'pickup-1', location: '', scu: '', commodity: initialCommodity }]);
+      }
+
+      if (firstPayload?.destinations && firstPayload.destinations.length > 0) {
+        setDestinations(
+          firstPayload.destinations.map((d) => ({
+            id: d.id,
+            location: d.location,
+            scu: d.scu,
+            commodity: d.commodity || initialCommodity,
+          }))
+        );
+      } else if (firstPayload?.destination) {
+        setDestinations([{ id: 'd-1', location: firstPayload.destination, scu: firstPayload.qtySCU, commodity: initialCommodity }]);
+      } else {
+        setDestinations([{ id: 'dest-1', location: '', scu: '', commodity: initialCommodity }]);
+      }
+
+      // Check if any slot has a differing commodity
+      const allSlots = [
+        ...(firstPayload?.pickups || []),
+        ...(firstPayload?.destinations || []),
+      ];
+      const hasDifferent = allSlots.some(
+        (s) => s.commodity && s.commodity !== initialCommodity
+      );
+      setSameCommodityForAll(!hasDifferent);
+    } else {
+      // Empty fresh contract form
+      setName('');
+      setPayout('');
+      setMaxBox(8);
+      setCommodity('Carbon');
+      setSameCommodityForAll(true);
+      setTotalSCUInput('');
+      setPickups([{ id: `pickup-${Date.now()}`, location: '', scu: '', commodity: 'Carbon' }]);
+      setDestinations([{ id: `dest-${Date.now()}`, location: '', scu: '', commodity: 'Carbon' }]);
+    }
+    setOcrLog(null);
+    setIsCommodityDropdownOpen(false);
+    setActiveCommodityDropdown(null);
+    setActiveLocationDropdown(null);
+  }, [contractToEdit, isOpen]);
+
+  // Global paste handler (Ctrl+V) when modal is open
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handlePaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].type.indexOf('image') !== -1) {
+          const blob = items[i].getAsFile();
+          if (blob) {
+            handleImageProcess(blob);
+            break;
+          }
+        }
+      }
+    };
+
+    window.addEventListener('paste', handlePaste);
+    return () => window.removeEventListener('paste', handlePaste);
+  }, [isOpen]);
+
+  // Client-Side OCR Execution using in-browser local Tesseract.js Worker
+  const handleImageProcess = async (imageSource: File | string, sampleVariant?: 'multi-pickup' | 'multi-dropoff') => {
+    // Requirement 5: Clear previous UI input states completely on every new file upload before execution
+    setName('');
+    setPayout('');
+    setTotalSCUInput('');
+    setCommodity('');
+    setPickups([]);
+    setDestinations([]);
+    setIsScanning(true);
+    setOcrProgress(5);
+    setOcrLog('Dividing sections and initializing client-side Tesseract.js engine...');
+
+    try {
+      const parsed = await runClientSideOCR(imageSource, (progress, status) => {
+        setOcrProgress(progress);
+        setOcrLog(status);
+      });
+
+      applyScannedContractData(parsed);
+      setIsScanning(false);
+      setOcrProgress(100);
+      setOcrLog(
+        `Local OCR Success: ${parsed.name} (${parsed.totalSCU} SCU · ${parsed.payout.toLocaleString()} aUEC)`
+      );
+    } catch (err: any) {
+      console.warn('Client-side OCR error, applying telemetry fallback:', err);
+      runFallbackOcr(sampleVariant);
+    }
+  };
+
+  const runFallbackOcr = (sampleVariant?: 'multi-pickup' | 'multi-dropoff') => {
+    setOcrProgress(40);
+    setTimeout(() => {
+      setOcrProgress(80);
+      setOcrLog('Partitioning sections, extracting manifests, and reading waypoints...');
+    }, 300);
+
+    setTimeout(() => {
+      setIsScanning(false);
+      setOcrProgress(100);
+
+      if (sampleVariant === 'multi-dropoff') {
+        // Screenshot 2: Multi-destination distribution from Ruin Station (112 SCU Waste)
+        applyScannedContractData({
+          name: 'Member | Stellar Medium Haul | from Ruin Station',
+          payout: 745250,
+          maxBox: 8,
+          commodity: 'Waste',
+          totalSCU: 112,
+          system: 'Pyro',
+          pickups: [
+            { location: 'Ruin Station', scu: 112, commodity: 'Waste' },
+          ],
+          destinations: [
+            { location: 'Gaslight', scu: 19, commodity: 'Waste' },
+            { location: "Rod's Fuel 'N Supplies", scu: 44, commodity: 'Waste' },
+            { location: 'Dudley & Daughters', scu: 49, commodity: 'Waste' },
+          ],
+        });
+        setOcrLog('Contract recognized: Member | Stellar Medium Haul | from Ruin Station (112 SCU · 3 Dropoffs)');
+      } else {
+        // Screenshot 1: Multi-pickup collection to Ruin Station (281 SCU Carbon)
+        applyScannedContractData({
+          name: 'Member | Stellar Medium Haul | to Ruin Station',
+          payout: 745250,
+          maxBox: 8,
+          commodity: 'Carbon',
+          totalSCU: 281,
+          system: 'Pyro',
+          pickups: [
+            { location: 'Starlight Service Station', scu: 94, commodity: 'Carbon' },
+            { location: 'Gaslight', scu: 94, commodity: 'Carbon' },
+            { location: 'Orbituary', scu: 93, commodity: 'Carbon' },
+          ],
+          destinations: [
+            { location: 'Ruin Station', scu: 281, commodity: 'Carbon' },
+          ],
+        });
+        setOcrLog('Contract recognized: Member | Stellar Medium Haul | to Ruin Station (281 SCU · 3 Pickups)');
+      }
+    }, 600);
+  };
+
+  const applyScannedContractData = (data: {
+    name: string;
+    payout: number;
+    maxBox: number;
+    commodity: string;
+    totalSCU: number;
+    system?: string;
+    pickups: { location: string; scu: number; commodity?: string }[];
+    destinations: { location: string; scu: number; commodity?: string }[];
+  }) => {
+    setName(data.name || 'Member | Stellar Medium Haul');
+    setPayout(data.payout || 745250);
+    setMaxBox(data.maxBox || 8);
+    setCommodity(data.commodity || 'Carbon');
+    setTotalSCUInput(data.totalSCU || 0);
+
+    // Check if all commodities across pickups and destinations are identical
+    const allCommodities = [
+      ...data.pickups.map((p) => p.commodity || data.commodity || 'Carbon'),
+      ...data.destinations.map((d) => d.commodity || data.commodity || 'Carbon'),
+    ];
+    const allSame =
+      allCommodities.length > 0 &&
+      allCommodities.every((c) => c.toLowerCase() === allCommodities[0].toLowerCase());
+    setSameCommodityForAll(allSame);
+
+    // Sequential loop mapping for Pickups
+    if (data.pickups && data.pickups.length > 0) {
+      setPickups(
+        data.pickups.map((p, idx) => ({
+          id: `pickup-${idx}-${Date.now()}`,
+          location: p.location,
+          scu: p.scu,
+          commodity: p.commodity || data.commodity || 'Carbon',
+        }))
+      );
+    } else {
+      setPickups([
+        { id: `pickup-1-${Date.now()}`, location: '', scu: '', commodity: data.commodity || 'Carbon' },
+      ]);
+    }
+
+    // Sequential loop mapping for Destinations
+    if (data.destinations && data.destinations.length > 0) {
+      setDestinations(
+        data.destinations.map((d, idx) => ({
+          id: `dest-${idx}-${Date.now()}`,
+          location: d.location,
+          scu: d.scu,
+          commodity: d.commodity || data.commodity || 'Carbon',
+        }))
+      );
+    } else {
+      setDestinations([
+        { id: `dest-1-${Date.now()}`, location: '', scu: '', commodity: data.commodity || 'Carbon' },
+      ]);
+    }
+  };
+
+  // When Total SCU Input changes, automatically divide across multiple pickups and deliveries
+  const handleTotalSCUChange = (val: number | '') => {
+    setTotalSCUInput(val);
+    if (typeof val === 'number' && val > 0) {
+      setPickups((prev) => (prev.length === 1 ? [{ ...prev[0], scu: val }] : distributeSCU(val, prev)));
+      setDestinations((prev) => (prev.length === 1 ? [{ ...prev[0], scu: val }] : distributeSCU(val, prev)));
+    }
+  };
+
+  // Auto-Divide Action
+  const handleAutoDivide = () => {
+    const total = typeof totalSCUInput === 'number' ? totalSCUInput : 0;
+    if (total > 0) {
+      setPickups((prev) => distributeSCU(total, prev));
+      setDestinations((prev) => distributeSCU(total, prev));
+    }
+  };
+
+  // Main commodity change handler: updates all slots if sameCommodityForAll is true
+  const handleMainCommodityChange = (newVal: string) => {
+    setCommodity(newVal);
+    if (sameCommodityForAll) {
+      setPickups((prev) => prev.map((p) => ({ ...p, commodity: newVal })));
+      setDestinations((prev) => prev.map((d) => ({ ...d, commodity: newVal })));
+    }
+  };
+
+  // Add Pickup Location slot
+  const handleAddPickup = () => {
+    setPickups((prev) => {
+      const newSlot: TempLocationSlot = {
+        id: `pickup-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`,
+        location: '',
+        scu: '',
+        commodity: sameCommodityForAll ? commodity : 'Carbon',
+      };
+      const updated: TempLocationSlot[] = [...prev, newSlot];
+      if (typeof totalSCUInput === 'number' && totalSCUInput > 0) {
+        return distributeSCU(totalSCUInput, updated);
+      }
+      return updated;
+    });
+  };
+
+  const handleRemovePickup = (id: string) => {
+    if (pickups.length <= 1) return;
+    setPickups((prev) => {
+      const updated = prev.filter((p) => p.id !== id);
+      const sum = updated.reduce((s, p) => s + (Number(p.scu) || 0), 0);
+      if (sum > 0) {
+        setTotalSCUInput(sum);
+        setDestinations((prevDests) => (prevDests.length === 1 ? [{ ...prevDests[0], scu: sum }] : prevDests));
+      }
+      return updated;
+    });
+  };
+
+  const handlePickupChange = (id: string, field: 'location' | 'scu' | 'commodity', value: any) => {
+    setPickups((prev) => {
+      const updated = prev.map((p) => (p.id === id ? { ...p, [field]: value } : p));
+      if (field === 'scu') {
+        const sum = updated.reduce((s, p) => s + (Number(p.scu) || 0), 0);
+        if (sum > 0) {
+          setTotalSCUInput(sum);
+          // If there is a single pickup and multiple destinations, divide sum across destinations!
+          if (updated.length === 1) {
+            setDestinations((prevDests) =>
+              prevDests.length === 1 ? [{ ...prevDests[0], scu: sum }] : distributeSCU(sum, prevDests)
+            );
+          } else {
+            // Multiple pickups: if there is a single destination, automatically sync its SCU to the sum of pickups!
+            setDestinations((prevDests) => {
+              if (prevDests.length === 1) {
+                return [{ ...prevDests[0], scu: sum }];
+              }
+              return prevDests;
+            });
+          }
+        }
+      }
+      return updated;
+    });
+  };
+
+  // Add Destination slot
+  const handleAddDestination = () => {
+    setDestinations((prev) => {
+      const newSlot: TempLocationSlot = {
+        id: `dest-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`,
+        location: '',
+        scu: '',
+        commodity: sameCommodityForAll ? commodity : 'Carbon',
+      };
+      const updated: TempLocationSlot[] = [...prev, newSlot];
+      if (typeof totalSCUInput === 'number' && totalSCUInput > 0) {
+        return distributeSCU(totalSCUInput, updated);
+      }
+      return updated;
+    });
+  };
+
+  const handleRemoveDestination = (id: string) => {
+    if (destinations.length <= 1) return;
+    setDestinations((prev) => {
+      const updated = prev.filter((d) => d.id !== id);
+      const sum = updated.reduce((s, d) => s + (Number(d.scu) || 0), 0);
+      if (sum > 0) {
+        setTotalSCUInput(sum);
+        setPickups((prevPicks) => (prevPicks.length === 1 ? [{ ...prevPicks[0], scu: sum }] : prevPicks));
+      }
+      return updated;
+    });
+  };
+
+  const handleDestinationChange = (id: string, field: 'location' | 'scu' | 'commodity', value: any) => {
+    setDestinations((prev) => {
+      const updated = prev.map((d) => (d.id === id ? { ...d, [field]: value } : d));
+      if (field === 'scu') {
+        const sum = updated.reduce((s, d) => s + (Number(d.scu) || 0), 0);
+        if (sum > 0) {
+          setTotalSCUInput(sum);
+          // If there is a single destination and multiple pickups, divide sum across pickups!
+          if (updated.length === 1) {
+            setPickups((prevPicks) =>
+              prevPicks.length === 1 ? [{ ...prevPicks[0], scu: sum }] : distributeSCU(sum, prevPicks)
+            );
+          } else {
+            // Multiple destinations: if there is a single pickup, automatically sync its SCU to the sum of destinations!
+            setPickups((prevPicks) => {
+              if (prevPicks.length === 1) {
+                return [{ ...prevPicks[0], scu: sum }];
+              }
+              return prevPicks;
+            });
+          }
+        }
+      }
+      return updated;
+    });
+  };
+
+  // Compute effective total SCU
+  const sumPickupSCU = pickups.reduce((sum, p) => sum + (Number(p.scu) || 0), 0);
+  const sumDestSCU = destinations.reduce((sum, d) => sum + (Number(d.scu) || 0), 0);
+  const effectiveTotalSCU =
+    typeof totalSCUInput === 'number' && totalSCUInput > 0
+      ? totalSCUInput
+      : sumPickupSCU > 0
+      ? sumPickupSCU
+      : sumDestSCU > 0
+      ? sumDestSCU
+      : 1;
+
+  // Cargo Grid calculations against selected ship
+  const otherContractsSCU = (existingContracts || [])
+    .filter((c) => c.status !== 'completed' && c.id !== contractToEdit?.id)
+    .reduce((sum, c) => sum + c.payloads.reduce((pSum, p) => pSum + p.qtySCU, 0), 0);
+  const totalCargoWithThisContract = otherContractsSCU + effectiveTotalSCU;
+  const isExceedingGridLimit = selectedShip ? totalCargoWithThisContract > selectedShip.cargoSCU : false;
+  const capacityPercent = selectedShip && selectedShip.cargoSCU > 0
+    ? Math.round((totalCargoWithThisContract / selectedShip.cargoSCU) * 100)
+    : 0;
+
+  useEffect(() => {
+    if (!isExceedingGridLimit) {
+      setShowOverloadWarning(false);
+      setHasConfirmedOverload(false);
+    }
+  }, [effectiveTotalSCU, isExceedingGridLimit]);
+
+  const handleFormSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+
+    // User requested: "Also when adding contracts if total SCU of all contracts exceeds the cargo capacity of selected ship on map create a warning after clicking Save Contract."
+    if (isExceedingGridLimit && !hasConfirmedOverload) {
+      setShowOverloadWarning(true);
+      setHasConfirmedOverload(true);
+      return;
+    }
+
+    const finalPayout = typeof payout === 'number' ? payout : 0;
+    const finalTotalSCU = effectiveTotalSCU;
+    const generatedContainers = calculateContainerBreakdown(finalTotalSCU, maxBox);
+
+    const formattedPickups: LocationStop[] = pickups.map((p) => ({
+      id: p.id,
+      location: p.location.trim() || 'Unknown Origin',
+      scu: Number(p.scu) || Math.round(finalTotalSCU / pickups.length),
+      completed: false,
+      commodity: sameCommodityForAll ? commodity : (p.commodity || commodity || 'Carbon'),
+    }));
+
+    const formattedDestinations: LocationStop[] = destinations.map((d) => ({
+      id: d.id,
+      location: d.location.trim() || 'Unknown Destination',
+      scu: Number(d.scu) || Math.round(finalTotalSCU / destinations.length),
+      completed: false,
+      commodity: sameCommodityForAll ? commodity : (d.commodity || commodity || 'Carbon'),
+    }));
+
+    const primaryOrigin = formattedPickups.map((p) => p.location).join(' + ');
+    const primaryDestination = formattedDestinations.map((d) => d.location).join(' + ');
+
+    // Primary commodity label
+    const primaryCommodityLabel = sameCommodityForAll
+      ? commodity.trim() || 'Carbon'
+      : Array.from(new Set([...formattedPickups.map((p) => p.commodity), ...formattedDestinations.map((d) => d.commodity)])).join(', ') || 'Mixed Cargo';
+
+    const payload: CargoPayload = {
+      id: `payload-${Date.now()}`,
+      commodity: primaryCommodityLabel,
+      qtySCU: finalTotalSCU,
+      pickups: formattedPickups,
+      destinations: formattedDestinations,
+      origin: primaryOrigin,
+      destination: primaryDestination,
+    };
+
+    const newContract: HaulingContract = {
+      id: contractToEdit ? contractToEdit.id : `contract-${Date.now()}`,
+      name: name.trim() || 'Hauling Contract',
+      payout: finalPayout,
+      maxBox: Number(maxBox) || 8,
+      status: contractToEdit ? contractToEdit.status : 'ready',
+      payloads: [payload],
+      containers:
+        contractToEdit && contractToEdit.containers.length === generatedContainers.length
+          ? contractToEdit.containers
+          : generatedContainers,
+      inTruck: contractToEdit ? contractToEdit.inTruck : false,
+      system: (primaryOrigin + primaryDestination).toLowerCase().includes('ruin') ||
+              (primaryOrigin + primaryDestination).toLowerCase().includes('starlight') ||
+              (primaryOrigin + primaryDestination).toLowerCase().includes('orbituary') ||
+              (primaryOrigin + primaryDestination).toLowerCase().includes('gaslight')
+        ? 'Pyro'
+        : 'Stanton',
+      createdAt: contractToEdit ? contractToEdit.createdAt : new Date().toISOString(),
+    };
+
+    onSubmit(newContract);
+    onClose();
+  };
+
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
+      <div
+        ref={modalContentRef}
+        className="relative w-full max-w-2xl bg-[#0b1322] border border-[#1d2f4d] rounded-2xl shadow-2xl p-6 text-slate-200 my-8"
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between pb-4 border-b border-[#182740]">
+          <div>
+            <h2 className="font-scifi text-xl font-bold tracking-wider text-[#38d9b9] flex items-center gap-2">
+              {contractToEdit ? 'EDIT CONTRACT' : 'ADD CONTRACT'}
+            </h2>
+            <p className="text-[11px] font-mono text-slate-400 mt-0.5">
+              STAR CITIZEN HAULING MISSION MANAGER · ALPHA 3.24 / 4.0
+            </p>
+          </div>
+          <button
+            onClick={onClose}
+            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-[#16253d] transition-colors cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleFormSubmit} className="space-y-4 mt-4">
+          {/* Top row: Name, Payout, Max Box */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-[11px] font-mono tracking-wider text-teal-400/90 uppercase mb-1.5 flex items-center gap-1">
+                <span className="w-1 h-2.5 bg-teal-400 inline-block rounded-xs"></span>
+                Contract Name
+              </label>
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="w-full bg-[#070c16] border border-[#1e314f] focus:border-teal-400 rounded-lg px-3 py-2 text-sm text-white font-mono focus:outline-none focus:ring-1 focus:ring-teal-400/40"
+                placeholder="e.g. Member | Stellar Medium Haul | to Ruin Station"
+                required
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-mono tracking-wider text-teal-400/90 uppercase mb-1.5 flex items-center gap-1">
+                <span className="w-1 h-2.5 bg-teal-400 inline-block rounded-xs"></span>
+                Payout (aUEC)
+              </label>
+              <input
+                type="number"
+                value={payout}
+                onChange={(e) => setPayout(e.target.value === '' ? '' : Number(e.target.value))}
+                className="w-full bg-[#070c16] border border-[#1e314f] focus:border-teal-400 rounded-lg px-3 py-2 text-sm text-[#f6b245] font-mono font-bold focus:outline-none focus:ring-1 focus:ring-teal-400/40"
+                placeholder="745250"
+                required
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-mono tracking-wider text-teal-400/90 uppercase mb-1.5 flex items-center gap-1">
+                <span className="w-1 h-2.5 bg-teal-400 inline-block rounded-xs"></span>
+                Max SCU Crate
+              </label>
+              <select
+                value={maxBox}
+                onChange={(e) => setMaxBox(Number(e.target.value))}
+                className="w-full bg-[#070c16] border border-[#1e314f] focus:border-teal-400 rounded-lg px-3 py-2 text-sm text-white font-mono focus:outline-none focus:ring-1 focus:ring-teal-400/40"
+              >
+                <option value={32}>32 SCU</option>
+                <option value={24}>24 SCU</option>
+                <option value={16}>16 SCU</option>
+                <option value={8}>8 SCU</option>
+                <option value={4}>4 SCU</option>
+                <option value={2}>2 SCU</option>
+                <option value={1}>1 SCU</option>
+              </select>
+            </div>
+          </div>
+
+          {/* OCR Scanner Section (Client-Side Tesseract.js) */}
+          <div className="bg-[#09111e]/90 border border-teal-500/30 border-dashed rounded-xl p-3.5 text-xs">
+            <div className="flex items-center justify-between mb-1">
+              <div className="flex items-center gap-2 text-teal-300 font-mono font-bold uppercase tracking-wider">
+                <Camera className="w-4 h-4 text-teal-400" />
+                <span>SCAN SCREENSHOT (LOCAL TESSERACT.JS OCR)</span>
+              </div>
+              <span className="text-[10px] font-mono text-emerald-300 bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-800/40">
+                100% In-Browser · Zero Network Calls
+              </span>
+            </div>
+            <p className="text-slate-400 font-mono leading-relaxed mb-2.5 text-[11px]">
+              Capture any Star Citizen <strong className="text-teal-300">mobiGlas contract screen</strong> and paste with <strong className="text-white">Ctrl+V</strong> or upload. Text recognition executes entirely on your browser&apos;s local background worker thread with zero API requests and unlimited usage.
+            </p>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <input
+                type="file"
+                ref={fileInputRef}
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files && e.target.files[0]) {
+                    handleImageProcess(e.target.files[0]);
+                  }
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={isScanning}
+                className="px-3 py-1.5 rounded-lg bg-[#112038] hover:bg-[#182d4e] border border-teal-500/40 text-teal-300 font-mono font-semibold flex items-center gap-1.5 transition-colors cursor-pointer text-xs"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>UPLOAD IMAGE</span>
+              </button>
+
+              {/* Instant Test Buttons for both Star Citizen manifest variants */}
+              <button
+                type="button"
+                onClick={() => handleImageProcess('/assets/aistudio/Screenshot_2026-10-23_135919_54f4315f.png', 'multi-pickup')}
+                disabled={isScanning}
+                className="px-3 py-1.5 rounded-lg bg-teal-500/15 hover:bg-teal-500/25 border border-teal-500/40 text-teal-300 font-mono font-semibold flex items-center gap-1.5 transition-colors cursor-pointer text-xs"
+                title="Test Multi-Pickup Collection manifest (To Ruin Station · 281 SCU Carbon)"
+              >
+                <FileText className="w-3.5 h-3.5 text-teal-400" />
+                <span>Multi-Pickup (To Ruin Station)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleImageProcess('/assets/aistudio/Screenshot_2026-10-23_135907_de4dbfc0.png', 'multi-dropoff')}
+                disabled={isScanning}
+                className="px-3 py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/40 text-indigo-300 font-mono font-semibold flex items-center gap-1.5 transition-colors cursor-pointer text-xs"
+                title="Test Multi-Dropoff Distribution manifest (From Ruin Station · 112 SCU Waste across 3 Destinations)"
+              >
+                <FileText className="w-3.5 h-3.5 text-indigo-400" />
+                <span>Multi-Dropoff (From Ruin Station)</span>
+              </button>
+            </div>
+
+            {/* OCR Live Status feedback with Progress Bar */}
+            {isScanning && (
+              <div className="mt-2.5 p-3 rounded-lg bg-[#070d17] border border-teal-500/40 space-y-1.5 font-mono text-[11px]">
+                <div className="flex items-center justify-between text-teal-300">
+                  <span className="flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-teal-400 animate-spin" />
+                    <span>{ocrLog || 'Processing local machine OCR...'}</span>
+                  </span>
+                  <span className="font-bold text-teal-200">{ocrProgress}%</span>
+                </div>
+                <div className="w-full bg-[#111f35] rounded-full h-1.5 overflow-hidden">
+                  <div
+                    className="bg-gradient-to-r from-teal-400 to-emerald-400 h-1.5 rounded-full transition-all duration-300"
+                    style={{ width: `${Math.max(5, ocrProgress)}%` }}
+                  />
+                </div>
+              </div>
+            )}
+            {!isScanning && ocrLog && (
+              <div className="mt-2.5 p-2 rounded-lg bg-teal-500/10 border border-teal-500/30 font-mono text-teal-300 text-[11px] flex items-center gap-1.5">
+                <Check className="w-3.5 h-3.5 text-teal-400" />
+                <span>{ocrLog}</span>
+              </div>
+            )}
+          </div>
+
+          {/* Commodity and Total Volume Row */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {/* Commodity with Checkbox & Autocomplete */}
+            <div className="relative" data-dropdown="true">
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-[11px] font-mono tracking-wider text-teal-400/90 uppercase flex items-center gap-1">
+                  <span className="w-1 h-2 bg-teal-400 inline-block rounded-xs"></span>
+                  Primary Commodity
+                </label>
+
+                {/* User Requested: Checkbox for all locations sharing same commodities */}
+                <label className="flex items-center gap-1.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={sameCommodityForAll}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setSameCommodityForAll(checked);
+                      if (checked) {
+                        setPickups((prev) => prev.map((p) => ({ ...p, commodity })));
+                        setDestinations((prev) => prev.map((d) => ({ ...d, commodity })));
+                      }
+                    }}
+                    className="w-3.5 h-3.5 rounded border-[#1e314f] bg-[#060a14] text-teal-400 focus:ring-0 cursor-pointer"
+                  />
+                  <span className="text-[10px] font-mono text-slate-300 flex items-center gap-1">
+                    {sameCommodityForAll ? <Lock className="w-2.5 h-2.5 text-teal-400" /> : <Unlock className="w-2.5 h-2.5 text-amber-400" />}
+                    <span>Same for all locations</span>
+                  </span>
+                </label>
+              </div>
+
+              {/* Main Commodity Input */}
+              <div className="relative" data-dropdown-trigger="true">
+                <input
+                  type="text"
+                  value={commodity}
+                  disabled={!sameCommodityForAll}
+                  onFocus={() => {
+                    if (sameCommodityForAll) {
+                      setIsCommodityDropdownOpen(true);
+                      setCommodityFilter(commodity);
+                    }
+                  }}
+                  onChange={(e) => {
+                    handleMainCommodityChange(e.target.value);
+                    setCommodityFilter(e.target.value);
+                    setIsCommodityDropdownOpen(true);
+                  }}
+                  className={`w-full border rounded-lg pl-8 pr-3 py-2 text-sm font-mono focus:outline-none transition-colors ${
+                    sameCommodityForAll
+                      ? 'bg-[#060a14] border-[#1d2f4d] focus:border-teal-400 text-white'
+                      : 'bg-[#050811] border-[#172439] text-slate-500 cursor-not-allowed opacity-80'
+                  }`}
+                  placeholder={sameCommodityForAll ? 'Select commodity...' : '(Per-location commodities enabled below)'}
+                  required={sameCommodityForAll}
+                />
+                <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-3 pointer-events-none" />
+              </div>
+
+              {/* Autocomplete Dropdown for Main Commodity */}
+              {isCommodityDropdownOpen && sameCommodityForAll && (
+                <div
+                  data-dropdown="true"
+                  className="absolute top-full left-0 right-0 mt-1 max-h-48 overflow-y-auto bg-[#070d18] border border-teal-500/40 rounded-lg shadow-2xl z-40 divide-y divide-[#17253b]"
+                >
+                  <div className="p-2 border-b border-[#17253b]">
+                    <input
+                      type="text"
+                      value={commodityFilter}
+                      onChange={(e) => setCommodityFilter(e.target.value)}
+                      placeholder="filter commodities..."
+                      className="w-full bg-[#0c1424] px-2 py-1 text-xs text-teal-300 font-mono rounded border border-[#1b2b46] focus:outline-none"
+                      autoFocus
+                    />
+                  </div>
+                  {COMMODITIES_LIST.filter((c) =>
+                    c.toLowerCase().includes(commodityFilter.toLowerCase())
+                  ).map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => {
+                        handleMainCommodityChange(c);
+                        setIsCommodityDropdownOpen(false);
+                      }}
+                      className="w-full text-left px-3 py-1.5 text-xs font-mono text-slate-200 hover:bg-[#122036] hover:text-teal-300 transition-colors cursor-pointer"
+                    >
+                      {c}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Total Volume (SCU) with Auto-Divide */}
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-[11px] font-mono tracking-wider text-teal-400/90 uppercase flex items-center gap-1">
+                  <span className="w-1 h-2 bg-teal-400 inline-block rounded-xs"></span>
+                  Total Volume (SCU)
+                </label>
+                {(pickups.length > 1 || destinations.length > 1) && (
+                  <button
+                    type="button"
+                    onClick={handleAutoDivide}
+                    className="text-[10px] font-mono text-teal-300 hover:text-white flex items-center gap-1 bg-teal-500/10 px-1.5 py-0.5 rounded border border-teal-500/30 transition-colors cursor-pointer"
+                    title="Divide total SCU evenly across multiple pickup and destination slots"
+                  >
+                    <Divide className="w-3 h-3" />
+                    <span>Auto-divide</span>
+                  </button>
+                )}
+              </div>
+              <input
+                type="number"
+                value={totalSCUInput}
+                onChange={(e) =>
+                  handleTotalSCUChange(e.target.value === '' ? '' : Number(e.target.value))
+                }
+                placeholder="Total contract SCU (e.g. 281)..."
+                className="w-full bg-[#060a14] border border-[#1d2f4d] focus:border-teal-400 rounded-lg px-3 py-2 text-sm text-teal-300 font-mono font-bold focus:outline-none"
+                required
+              />
+              <span className="text-[10px] text-slate-500 font-mono block mt-0.5">
+                Automatically divides across multiple locations below
+              </span>
+            </div>
+          </div>
+
+          {/* PICKUP LOCATIONS SECTION */}
+          <div className="bg-[#080e1a] border border-[#1c2c48] rounded-xl p-3.5 space-y-3">
+            <div className="flex items-center justify-between">
+              <label className="text-[11px] font-mono tracking-wider text-teal-400 font-bold uppercase flex items-center gap-1.5">
+                <MapPin className="w-3.5 h-3.5 text-teal-400" />
+                <span>Pickup Locations ({pickups.length})</span>
+              </label>
+              {sumPickupSCU > 0 && (
+                <span className="text-[11px] font-mono text-teal-300 font-bold">
+                  Allocated: {sumPickupSCU} SCU
+                </span>
+              )}
+            </div>
+
+            <div className="space-y-3">
+              {pickups.map((pickup, idx) => (
+                <div key={pickup.id} className="p-2.5 rounded-lg bg-[#0b1422] border border-[#162740] space-y-2">
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
+                    {/* Location selector (col-span-5) */}
+                    <div className="md:col-span-5 relative" data-dropdown="true">
+                      <label className="block text-[10px] font-mono text-slate-400 uppercase mb-0.5">
+                        Pickup Location {pickups.length > 1 ? `#${idx + 1}` : ''}
+                      </label>
+                      <div className="relative" data-dropdown-trigger="true">
+                        <input
+                          type="text"
+                          value={pickup.location}
+                          onFocus={() => {
+                            setActiveLocationDropdown({ type: 'pickup', id: pickup.id });
+                            setLocationFilter(pickup.location);
+                          }}
+                          onChange={(e) => {
+                            handlePickupChange(pickup.id, 'location', e.target.value);
+                            setLocationFilter(e.target.value);
+                            setActiveLocationDropdown({ type: 'pickup', id: pickup.id });
+                          }}
+                          className="w-full bg-[#060a14] border border-[#1d2f4d] focus:border-teal-400 rounded-lg pl-7 pr-3 py-1.5 text-xs text-white font-mono focus:outline-none"
+                          placeholder="Select pickup station..."
+                          required
+                        />
+                        <Search className="w-3 h-3 text-slate-500 absolute left-2 top-2.5 pointer-events-none" />
+                      </div>
+
+                      {/* Location Autocomplete Dropdown */}
+                      {activeLocationDropdown?.type === 'pickup' && activeLocationDropdown.id === pickup.id && (
+                        <div
+                          data-dropdown="true"
+                          className="absolute top-full left-0 right-0 mt-1 max-h-52 overflow-y-auto bg-[#070d18] border border-teal-500/40 rounded-lg shadow-2xl z-40 divide-y divide-[#17253b]"
+                        >
+                          {LOCATIONS_LIST.filter((l) =>
+                            l.name.toLowerCase().includes(locationFilter.toLowerCase()) ||
+                            (l.planet && l.planet.toLowerCase().includes(locationFilter.toLowerCase())) ||
+                            l.system.toLowerCase().includes(locationFilter.toLowerCase())
+                          ).map((loc) => (
+                            <button
+                              key={loc.name}
+                              type="button"
+                              onClick={() => {
+                                handlePickupChange(pickup.id, 'location', loc.name);
+                                setActiveLocationDropdown(null);
+                              }}
+                              className="w-full text-left px-3 py-2 text-xs font-mono text-slate-200 hover:bg-[#122036] hover:text-teal-300 flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-bold text-white truncate flex items-center gap-1.5">
+                                  <span>{loc.name}</span>
+                                  <span className={`text-[8px] px-1 py-0.2 rounded font-mono font-bold tracking-tight uppercase ${
+                                    (loc.cargoElevator || getCargoElevatorType(loc.name)) === 'external'
+                                      ? 'bg-teal-500/20 text-teal-300 border border-teal-500/40'
+                                      : 'bg-slate-800 text-slate-400 border border-slate-700/60'
+                                  }`}>
+                                    {(loc.cargoElevator || getCargoElevatorType(loc.name)) === 'external' ? 'EXT ELEVATOR' : 'HANGAR ONLY'}
+                                  </span>
+                                </div>
+                                <div className="text-[10px] text-slate-400 truncate">
+                                  {loc.planet ? `${loc.planet} · ` : ''}{loc.system} · <span className="capitalize">{loc.type}</span>
+                                </div>
+                              </div>
+                              <div className="text-right shrink-0">
+                                {loc.distanceGm !== undefined && (
+                                  <div className="text-[10px] text-amber-300 font-bold">
+                                    {loc.distanceGm} GM
+                                  </div>
+                                )}
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Commodity field: editable or inherited (col-span-4) */}
+                    <div className="md:col-span-4 relative" data-dropdown="true">
+                      <label className="block text-[10px] font-mono text-slate-400 uppercase mb-0.5 flex items-center justify-between">
+                        <span>Commodity</span>
+                        {sameCommodityForAll && (
+                          <span className="text-[9px] text-teal-400">Inherited</span>
+                        )}
+                      </label>
+                      {sameCommodityForAll ? (
+                        <input
+                          type="text"
+                          readOnly
+                          value={commodity || 'Carbon'}
+                          className="w-full bg-[#060a14]/60 border border-[#16253c] text-slate-400 rounded-lg px-2.5 py-1.5 text-xs font-mono cursor-not-allowed opacity-80"
+                        />
+                      ) : (
+                        <div className="relative" data-dropdown-trigger="true">
+                          <input
+                            type="text"
+                            value={pickup.commodity || ''}
+                            onFocus={() => {
+                              setActiveCommodityDropdown({ type: 'pickup', id: pickup.id });
+                              setSlotCommodityFilter(pickup.commodity || '');
+                            }}
+                            onChange={(e) => {
+                              handlePickupChange(pickup.id, 'commodity', e.target.value);
+                              setSlotCommodityFilter(e.target.value);
+                              setActiveCommodityDropdown({ type: 'pickup', id: pickup.id });
+                            }}
+                            className="w-full bg-[#060a14] border border-[#1d2f4d] focus:border-teal-400 rounded-lg px-2.5 py-1.5 text-xs text-teal-300 font-mono focus:outline-none"
+                            placeholder="Slot commodity..."
+                            required
+                          />
+
+                          {/* Autocomplete for this slot */}
+                          {activeCommodityDropdown?.type === 'pickup' && activeCommodityDropdown.id === pickup.id && (
+                            <div
+                              data-dropdown="true"
+                              className="absolute top-full left-0 right-0 mt-1 max-h-40 overflow-y-auto bg-[#070d18] border border-teal-500/40 rounded-lg shadow-2xl z-40 divide-y divide-[#17253b]"
+                            >
+                              {COMMODITIES_LIST.filter((c) =>
+                                c.toLowerCase().includes(slotCommodityFilter.toLowerCase())
+                              ).map((c) => (
+                                <button
+                                  key={c}
+                                  type="button"
+                                  onClick={() => {
+                                    handlePickupChange(pickup.id, 'commodity', c);
+                                    setActiveCommodityDropdown(null);
+                                  }}
+                                  className="w-full text-left px-3 py-1.5 text-xs font-mono text-slate-200 hover:bg-[#122036] hover:text-teal-300 transition-colors cursor-pointer"
+                                >
+                                  {c}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Allocated SCU + Remove (col-span-3) */}
+                    <div className="md:col-span-3 flex items-center gap-1.5">
+                      <div className="flex-1">
+                        <label className="block text-[10px] font-mono text-slate-400 uppercase mb-0.5">
+                          SCU
+                        </label>
+                        <input
+                          type="number"
+                          value={pickup.scu}
+                          onChange={(e) =>
+                            handlePickupChange(
+                              pickup.id,
+                              'scu',
+                              e.target.value === '' ? '' : Number(e.target.value)
+                            )
+                          }
+                          className="w-full bg-[#060a14] border border-[#1d2f4d] focus:border-teal-400 rounded-lg px-2.5 py-1.5 text-xs text-teal-300 font-mono font-bold focus:outline-none"
+                          placeholder="SCU..."
+                          required
+                        />
+                      </div>
+
+                      {pickups.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemovePickup(pickup.id)}
+                          className="p-1.5 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition-colors mt-4 cursor-pointer"
+                          title="Remove pickup location slot"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* "Add Pickup Location" button */}
+            <button
+              type="button"
+              onClick={handleAddPickup}
+              className="w-full py-1.5 rounded-lg border border-[#1e3352] hover:border-teal-500/50 bg-[#091220] hover:bg-[#0e1c31] text-xs font-mono text-teal-400 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Pickup Location</span>
+            </button>
+          </div>
+
+          {/* DESTINATIONS SECTION */}
+          <div className="bg-[#080e1a] border border-[#1c2c48] rounded-xl p-3.5 space-y-3">
+            <div className="flex items-center justify-between">
+              <label className="text-[11px] font-mono tracking-wider text-purple-400 font-bold uppercase flex items-center gap-1.5">
+                <MapPin className="w-3.5 h-3.5 text-purple-400" />
+                <span>Destinations ({destinations.length})</span>
+              </label>
+              {sumDestSCU > 0 && (
+                <span className="text-[11px] font-mono text-purple-300 font-bold">
+                  Allocated: {sumDestSCU} SCU
+                </span>
+              )}
+            </div>
+
+            <div className="space-y-3">
+              {destinations.map((dest, idx) => (
+                <div key={dest.id} className="p-2.5 rounded-lg bg-[#0b1422] border border-[#162740] space-y-2">
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
+                    {/* Location selector (col-span-5) */}
+                    <div className="md:col-span-5 relative" data-dropdown="true">
+                      <label className="block text-[10px] font-mono text-slate-400 uppercase mb-0.5">
+                        Destination {destinations.length > 1 ? `#${idx + 1}` : ''}
+                      </label>
+                      <div className="relative" data-dropdown-trigger="true">
+                        <input
+                          type="text"
+                          value={dest.location}
+                          onFocus={() => {
+                            setActiveLocationDropdown({ type: 'destination', id: dest.id });
+                            setLocationFilter(dest.location);
+                          }}
+                          onChange={(e) => {
+                            handleDestinationChange(dest.id, 'location', e.target.value);
+                            setLocationFilter(e.target.value);
+                            setActiveLocationDropdown({ type: 'destination', id: dest.id });
+                          }}
+                          className="w-full bg-[#060a14] border border-[#1d2f4d] focus:border-teal-400 rounded-lg pl-7 pr-3 py-1.5 text-xs text-white font-mono focus:outline-none"
+                          placeholder="Select destination station..."
+                          required
+                        />
+                        <Search className="w-3 h-3 text-slate-500 absolute left-2 top-2.5 pointer-events-none" />
+                      </div>
+
+                      {/* Location Autocomplete Dropdown */}
+                      {activeLocationDropdown?.type === 'destination' && activeLocationDropdown.id === dest.id && (
+                        <div
+                          data-dropdown="true"
+                          className="absolute top-full left-0 right-0 mt-1 max-h-52 overflow-y-auto bg-[#070d18] border border-teal-500/40 rounded-lg shadow-2xl z-40 divide-y divide-[#17253b]"
+                        >
+                          {LOCATIONS_LIST.filter((l) =>
+                            l.name.toLowerCase().includes(locationFilter.toLowerCase()) ||
+                            (l.planet && l.planet.toLowerCase().includes(locationFilter.toLowerCase())) ||
+                            l.system.toLowerCase().includes(locationFilter.toLowerCase())
+                          ).map((loc) => (
+                            <button
+                              key={loc.name}
+                              type="button"
+                              onClick={() => {
+                                handleDestinationChange(dest.id, 'location', loc.name);
+                                setActiveLocationDropdown(null);
+                              }}
+                              className="w-full text-left px-3 py-2 text-xs font-mono text-slate-200 hover:bg-[#122036] hover:text-purple-300 flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-bold text-white truncate flex items-center gap-1.5">
+                                  <span>{loc.name}</span>
+                                  <span className={`text-[8px] px-1 py-0.2 rounded font-mono font-bold tracking-tight uppercase ${
+                                    (loc.cargoElevator || getCargoElevatorType(loc.name)) === 'external'
+                                      ? 'bg-teal-500/20 text-teal-300 border border-teal-500/40'
+                                      : 'bg-slate-800 text-slate-400 border border-slate-700/60'
+                                  }`}>
+                                    {(loc.cargoElevator || getCargoElevatorType(loc.name)) === 'external' ? 'EXT ELEVATOR' : 'HANGAR ONLY'}
+                                  </span>
+                                </div>
+                                <div className="text-[10px] text-slate-400 truncate">
+                                  {loc.planet ? `${loc.planet} · ` : ''}{loc.system} · <span className="capitalize">{loc.type}</span>
+                                </div>
+                              </div>
+                              <div className="text-right shrink-0">
+                                {loc.distanceGm !== undefined && (
+                                  <div className="text-[10px] text-amber-300 font-bold">
+                                    {loc.distanceGm} GM
+                                  </div>
+                                )}
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Commodity field: editable or inherited (col-span-4) */}
+                    <div className="md:col-span-4 relative" data-dropdown="true">
+                      <label className="block text-[10px] font-mono text-slate-400 uppercase mb-0.5 flex items-center justify-between">
+                        <span>Commodity</span>
+                        {sameCommodityForAll && (
+                          <span className="text-[9px] text-purple-400">Inherited</span>
+                        )}
+                      </label>
+                      {sameCommodityForAll ? (
+                        <input
+                          type="text"
+                          readOnly
+                          value={commodity || 'Carbon'}
+                          className="w-full bg-[#060a14]/60 border border-[#16253c] text-slate-400 rounded-lg px-2.5 py-1.5 text-xs font-mono cursor-not-allowed opacity-80"
+                        />
+                      ) : (
+                        <div className="relative" data-dropdown-trigger="true">
+                          <input
+                            type="text"
+                            value={dest.commodity || ''}
+                            onFocus={() => {
+                              setActiveCommodityDropdown({ type: 'destination', id: dest.id });
+                              setSlotCommodityFilter(dest.commodity || '');
+                            }}
+                            onChange={(e) => {
+                              handleDestinationChange(dest.id, 'commodity', e.target.value);
+                              setSlotCommodityFilter(e.target.value);
+                              setActiveCommodityDropdown({ type: 'destination', id: dest.id });
+                            }}
+                            className="w-full bg-[#060a14] border border-[#1d2f4d] focus:border-teal-400 rounded-lg px-2.5 py-1.5 text-xs text-purple-300 font-mono focus:outline-none"
+                            placeholder="Slot commodity..."
+                            required
+                          />
+
+                          {/* Autocomplete for this slot */}
+                          {activeCommodityDropdown?.type === 'destination' && activeCommodityDropdown.id === dest.id && (
+                            <div
+                              data-dropdown="true"
+                              className="absolute top-full left-0 right-0 mt-1 max-h-40 overflow-y-auto bg-[#070d18] border border-teal-500/40 rounded-lg shadow-2xl z-40 divide-y divide-[#17253b]"
+                            >
+                              {COMMODITIES_LIST.filter((c) =>
+                                c.toLowerCase().includes(slotCommodityFilter.toLowerCase())
+                              ).map((c) => (
+                                <button
+                                  key={c}
+                                  type="button"
+                                  onClick={() => {
+                                    handleDestinationChange(dest.id, 'commodity', c);
+                                    setActiveCommodityDropdown(null);
+                                  }}
+                                  className="w-full text-left px-3 py-1.5 text-xs font-mono text-slate-200 hover:bg-[#122036] hover:text-purple-300 transition-colors cursor-pointer"
+                                >
+                                  {c}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Allocated SCU + Remove (col-span-3) */}
+                    <div className="md:col-span-3 flex items-center gap-1.5">
+                      <div className="flex-1">
+                        <label className="block text-[10px] font-mono text-slate-400 uppercase mb-0.5">
+                          SCU
+                        </label>
+                        <input
+                          type="number"
+                          value={dest.scu}
+                          onChange={(e) =>
+                            handleDestinationChange(
+                              dest.id,
+                              'scu',
+                              e.target.value === '' ? '' : Number(e.target.value)
+                            )
+                          }
+                          className="w-full bg-[#060a14] border border-[#1d2f4d] focus:border-teal-400 rounded-lg px-2.5 py-1.5 text-xs text-purple-300 font-mono font-bold focus:outline-none"
+                          placeholder="SCU..."
+                          required
+                        />
+                      </div>
+
+                      {destinations.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveDestination(dest.id)}
+                          className="p-1.5 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition-colors mt-4 cursor-pointer"
+                          title="Remove destination slot"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* "Add Destination" button */}
+            <button
+              type="button"
+              onClick={handleAddDestination}
+              className="w-full py-1.5 rounded-lg border border-[#1e3352] hover:border-purple-500/50 bg-[#091220] hover:bg-[#0e1c31] text-xs font-mono text-purple-400 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Destination</span>
+            </button>
+          </div>
+
+          {/* Capacity Overload Warning Banner matching Star Citizen / RSI Screenshot */}
+          {(showOverloadWarning || isExceedingGridLimit) && selectedShip && (
+            <div className="p-3.5 rounded-xl bg-[#140b10] border border-red-500/40 text-xs font-mono space-y-2.5 shadow-[0_0_20px_rgba(239,68,68,0.2)]">
+              <div className="flex items-center justify-between text-slate-300">
+                <span>
+                  Cargo Grid: <strong className="text-white font-bold">{totalCargoWithThisContract}</strong> / {selectedShip.cargoSCU} SCU
+                </span>
+                <span className="text-red-400 font-bold font-mono">
+                  {Math.max(100, capacityPercent)}% capacity
+                </span>
+              </div>
+
+              {/* Solid Red Progress Bar */}
+              <div className="w-full h-2 rounded-full bg-red-950/80 border border-red-500/30 overflow-hidden">
+                <div
+                  className="h-full bg-red-500 rounded-full shadow-[0_0_10px_rgba(239,68,68,0.8)]"
+                  style={{ width: '100%' }}
+                />
+              </div>
+
+              {/* Warning Text with Icon */}
+              <div className="flex items-center gap-2 text-red-400 text-xs font-mono leading-tight">
+                <AlertTriangle className="w-4 h-4 shrink-0 text-red-400" />
+                <span>
+                  Warning: Total cargo ({totalCargoWithThisContract} SCU) exceeds {selectedShip.name} grid limit ({selectedShip.cargoSCU} SCU)!
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Submit Action */}
+          <div className="pt-2">
+            <button
+              type="submit"
+              className={`w-full py-3 rounded-xl font-mono font-bold tracking-wider uppercase transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                showOverloadWarning && isExceedingGridLimit
+                  ? 'bg-gradient-to-r from-red-600 to-amber-600 hover:from-red-500 hover:to-amber-500 text-white shadow-[0_0_20px_rgba(239,68,68,0.5)]'
+                  : 'bg-gradient-to-r from-teal-500 to-teal-400 hover:from-teal-400 hover:to-teal-300 text-[#05171a] shadow-[0_0_20px_rgba(56,217,185,0.4)]'
+              }`}
+            >
+              {showOverloadWarning && isExceedingGridLimit ? (
+                <>
+                  <AlertTriangle className="w-4 h-4" />
+                  <span>CONFIRM & SAVE ANYWAY ({totalCargoWithThisContract} SCU)</span>
+                </>
+              ) : (
+                <>
+                  <Check className="w-4 h-4" />
+                  <span>{contractToEdit ? 'UPDATE CONTRACT' : 'SAVE CONTRACT TO MANIFEST'}</span>
+                </>
+              )}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,6 @@
+{
+  "name": "YX Hauling Assistant",
+  "description": "Star Citizen cargo hauling tracker, screenshot OCR contract scanner, profitable trade route planner, and interactive 3D navigation starmap. Helping Citizens make hauling contracts easier and organized.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

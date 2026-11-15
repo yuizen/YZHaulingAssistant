@@ -1,0 +1,63 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-heading: 'Chakra Petch', 'Plus Jakarta Sans', sans-serif;
+    --font-body: 'Plus Jakarta Sans', sans-serif;
+    --font-telemetry: 'JetBrains Mono', monospace;
+  }
+
+  body {
+    font-family: var(--font-body);
+    background-color: #060913;
+    color: #e2e8f0;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, h4, .font-scifi {
+    font-family: var(--font-heading);
+    letter-spacing: 0.05em;
+  }
+
+  .font-mono, .tabular-nums {
+    font-family: var(--font-telemetry);
+  }
+}
+
+/* Sci-fi HUD elements and glass surfaces */
+.scifi-panel {
+  background: linear-gradient(180deg, rgba(14, 22, 38, 0.85) 0%, rgba(9, 15, 27, 0.95) 100%);
+  border: 1px solid rgba(56, 189, 180, 0.15);
+  box-shadow: 0 4px 24px -1px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.scifi-panel-hover:hover {
+  border-color: rgba(56, 189, 180, 0.35);
+  box-shadow: 0 8px 32px -2px rgba(6, 182, 212, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.scifi-glow-cyan {
+  box-shadow: 0 0 15px rgba(45, 212, 191, 0.35);
+}
+
+.scifi-glow-amber {
+  box-shadow: 0 0 15px rgba(245, 158, 11, 0.35);
+}
+
+/* Custom sci-fi scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #090e1a;
+}
+::-webkit-scrollbar-thumb {
+  background: #1e2e4a;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #2dd4bf;
+}
