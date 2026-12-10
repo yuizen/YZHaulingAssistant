@@ -1,9 +1,45 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
-import { SystemName, HaulingContract, MapNode } from '../types';
+import { SystemName, HaulingContract, MapNode, ShipPreset } from '../types';
 import { STARMAP_SYSTEMS } from '../data/starmapData';
-import { getCargoElevatorType, findLocationEntry } from '../data/commoditiesData';
+import { getCargoElevatorType, getCargoElevatorLabel, getCargoElevatorTooltip, findLocationEntry } from '../data/commoditiesData';
+import {
+  SHIPS_PRESETS,
+  getShipBays,
+  getShipHaulingCapacity,
+  getShipVaultCapacity,
+  getShipManualOnlyCapacity,
+} from '../data/shipsData';
+import {
+  SCU_SIZES,
+  calculateContainerBreakdown,
+  getContainerCountsFromBoxes,
+  getContainerSizeCounts,
+  mergeContainerSizeCounts,
+  getSortedSizeCountEntries,
+  autoDistributeCratesToBays,
+  getShipMaxCountForSize,
+  getContractDeliverySummary,
+  getPayloadRemainingCargoCrates,
+} from '../utils/cargoMath';
 import { RouteMissionTimer, getStoredNavTimerElapsedSec, resetStoredNavTimer } from './RouteMissionTimer';
-import { ZoomIn, ZoomOut, RotateCcw, X, Navigation, Compass, CheckCircle2, MapPin, Check, Sparkles, Layers } from 'lucide-react';
+import {
+  ZoomIn,
+  ZoomOut,
+  RotateCcw,
+  X,
+  Navigation,
+  Compass,
+  CheckCircle2,
+  MapPin,
+  Check,
+  Sparkles,
+  Layers,
+  Box,
+  AlertTriangle,
+  ExternalLink,
+  Rocket,
+  Search,
+} from 'lucide-react';
 
 interface NavMapProps {
   contracts: HaulingContract[];
@@ -14,7 +50,11 @@ interface NavMapProps {
   onSelectLocation?: (locationName: string) => void;
   onToggleLocationStop?: (contractId: string, stopId: string) => void;
   onToggleLocationByName?: (locationName: string, type: 'pickup' | 'destination', desiredCompleted?: boolean) => void;
+  onPartialDeliverLocation?: (locationName: string) => void;
   onFinalizeCompletedRoute?: (contractIds: string[], durationSec?: number) => void;
+  selectedShip?: ShipPreset;
+  selectedShipId?: string;
+  onSelectShipId?: (id: string) => void;
 }
 
 export interface OptimizedWaypoint {
@@ -26,11 +66,16 @@ export interface OptimizedWaypoint {
   contractId: string;
   stopId?: string;
   scu: number;
+  deliveredScu?: number;
+  readyToDeliverScu?: number;
+  toCollectScu?: number;
+  hasMultiPickupSingleDelivery?: boolean;
   completed: boolean;
   nodeMatch?: MapNode;
   distFromPrevGm: number;
   isNextTarget: boolean;
   combinedCount?: number;
+  containerCounts?: Record<number, number>;
   subStops?: {
     contractId: string;
     contractName: string;
@@ -38,10 +83,19 @@ export interface OptimizedWaypoint {
     scu: number;
     commodity: string;
     completed: boolean;
+    deliveredScu?: number;
+    collectedScu?: number;
+    toCollectScu?: number;
+    readyToDeliverScu?: number;
+    deliveryState?: 'none' | 'partial' | 'full';
+    hasMultiplePickupsOneDelivery?: boolean;
+    containerCounts?: Record<number, number>;
+    deliveredSizeCounts?: Record<number, number>;
+    pendingSizeCounts?: Record<number, number>;
   }[];
 }
 
-export const NavMap: React.FC<NavMapProps> = ({
+export const NavMap: React.FC<NavMapProps> = React.memo(({
   contracts,
   onRemoveFromTruck,
   truckCount,
@@ -50,19 +104,44 @@ export const NavMap: React.FC<NavMapProps> = ({
   onSelectLocation,
   onToggleLocationStop,
   onToggleLocationByName,
+  onPartialDeliverLocation,
   onFinalizeCompletedRoute,
+  selectedShip,
+  selectedShipId,
+  onSelectShipId,
 }) => {
+  const DEFAULT_PITCH = 0.52;
   const [selectedSystem, setSelectedSystem] = useState<SystemName>('Pyro');
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [yaw, setYaw] = useState(0);
+  const [pitch, setPitch] = useState(DEFAULT_PITCH);
+  const [dragMode, setDragMode] = useState<'rotate' | 'pan'>('rotate');
+  const [dragAction, setDragAction] = useState<'rotate' | 'pan'>('rotate');
   const [isDragging, setIsDragging] = useState(false);
   const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
   const [hoveredNode, setHoveredNode] = useState<MapNode | null>(null);
   const [selectedNode, setSelectedNode] = useState<MapNode | null>(null);
 
+  const [crateScope, setCrateScope] = useState<'accepted' | 'ship'>('accepted');
+  const [isShipPickerOpen, setIsShipPickerOpen] = useState(false);
+  const [shipSearch, setShipSearch] = useState('');
+
   const [timerResetTrigger, setTimerResetTrigger] = useState(0);
 
   const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isShipPickerOpen) return;
+    const handlePointerDown = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as HTMLElement;
+      if (!target.closest('[data-nav-ship-dropdown="true"]')) {
+        setIsShipPickerOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    return () => document.removeEventListener('pointerdown', handlePointerDown);
+  }, [isShipPickerOpen]);
 
   const currentSystemData = STARMAP_SYSTEMS[selectedSystem];
 
@@ -156,11 +235,179 @@ export const NavMap: React.FC<NavMapProps> = ({
     return systemData.nodes[0];
   }, [currentSystemData]);
 
-  // Filter active truck contracts
-  const truckContracts = useMemo(
-    () => contracts.filter((c) => c.inTruck && c.status !== 'completed'),
+  // Filter active accepted contracts vs. active ship-plotted contracts
+  const acceptedContracts = useMemo(
+    () => contracts.filter((c) => c.status !== 'completed'),
     [contracts]
   );
+
+  const truckContracts = useMemo(
+    () => acceptedContracts.filter((c) => c.inTruck),
+    [acceptedContracts]
+  );
+
+  // Resolve full fleet (presets + custom ships) and active vessel for sc-cargo.space grid fit validation
+  const fleet = useMemo<ShipPreset[]>(() => {
+    try {
+      const saved = localStorage.getItem('yx_custom_ships_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return [...SHIPS_PRESETS, ...parsed];
+        }
+      }
+    } catch {
+      // Fall back to preset fleet
+    }
+    return SHIPS_PRESETS;
+  }, [selectedShipId]);
+
+  const activeShip = useMemo<ShipPreset>(() => {
+    if (selectedShip) return selectedShip;
+    if (selectedShipId) {
+      const found = fleet.find((s) => s.id === selectedShipId);
+      if (found) return found;
+    }
+    return fleet.find((s) => s.id === 'ironclad') || fleet[0];
+  }, [selectedShip, selectedShipId, fleet]);
+
+  const filteredFleet = useMemo(() => {
+    const q = shipSearch.trim().toLowerCase();
+    if (!q) return fleet;
+    return fleet.filter(
+      (s) =>
+        s.name.toLowerCase().includes(q) ||
+        s.manufacturer.toLowerCase().includes(q) ||
+        s.cargoSCU.toString().includes(q) ||
+        (s.isConcept && 'concept'.includes(q))
+    );
+  }, [fleet, shipSearch]);
+
+  // Evaluate total SCU crate counts across TO BE COLLECTED vs ON SHIP + sc-cargo.space 3D grid fit
+  const cargoFitTelemetry = useMemo(() => {
+    const shipBays = getShipBays(activeShip);
+    const haulableSCU = getShipHaulingCapacity(activeShip, false);
+    const vaultSCU = getShipVaultCapacity(activeShip);
+    const manualOnlySCU = getShipManualOnlyCapacity(activeShip);
+
+    const shipMaxSizeCounts: Record<number, number> = {};
+    for (const size of SCU_SIZES) {
+      shipMaxSizeCounts[size] = getShipMaxCountForSize(shipBays, size, false);
+    }
+
+    let totalToCollectSCU = 0;
+    let totalOnShipSCU = 0;
+
+    for (const c of acceptedContracts) {
+      c.payloads.forEach((_, pIdx) => {
+        const res = getPayloadRemainingCargoCrates(c, pIdx, 32);
+        totalToCollectSCU += res.toCollectSCU;
+      });
+    }
+
+    for (const c of truckContracts) {
+      c.payloads.forEach((_, pIdx) => {
+        const res = getPayloadRemainingCargoCrates(c, pIdx, 32);
+        totalOnShipSCU += res.inHoldSCU;
+      });
+    }
+
+    const scopedContracts = crateScope === 'accepted' ? acceptedContracts : truckContracts;
+    const rawCrates: { id: string; size: number; contractName: string }[] = [];
+    const crateBreakdown: Record<number, number> = {
+      32: 0,
+      24: 0,
+      16: 0,
+      8: 0,
+      4: 0,
+      2: 0,
+      1: 0,
+    };
+    let totalScopedSCU = 0;
+    let totalDeliveredSCU = 0;
+    let activeContractCount = 0;
+
+    for (const c of scopedContracts) {
+      let contractHasScopedCrates = false;
+      c.payloads.forEach((_, pIdx) => {
+        const remaining = getPayloadRemainingCargoCrates(c, pIdx, 32);
+        totalDeliveredSCU += remaining.deliveredSCU;
+
+        const matchingCrates = remaining.crates.filter((crate) =>
+          crateScope === 'ship' ? crate.collected : !crate.collected
+        );
+
+        if (matchingCrates.length > 0) {
+          contractHasScopedCrates = true;
+        }
+
+        matchingCrates.forEach((crate) => {
+          totalScopedSCU += crate.size;
+          crateBreakdown[crate.size] = (crateBreakdown[crate.size] || 0) + 1;
+          rawCrates.push({
+            id: `${c.id}::${crate.id}`,
+            size: crate.size,
+            contractName: c.name,
+          });
+        });
+      });
+
+      if (contractHasScopedCrates) {
+        activeContractCount += 1;
+      }
+    }
+
+    const { unassigned, unassignedReasons } = autoDistributeCratesToBays(
+      shipBays,
+      rawCrates,
+      {},
+      { allowSecureVault: false }
+    );
+
+    const offGridBySize: Record<number, { count: number; scu: number; reasons: string[] }> = {};
+    let totalOffGridSCU = 0;
+
+    for (const crate of unassigned) {
+      totalOffGridSCU += crate.size;
+      if (!offGridBySize[crate.size]) {
+        offGridBySize[crate.size] = { count: 0, scu: 0, reasons: [] };
+      }
+      offGridBySize[crate.size].count += 1;
+      offGridBySize[crate.size].scu += crate.size;
+      const reason = unassignedReasons[crate.id];
+      if (reason && !offGridBySize[crate.size].reasons.includes(reason)) {
+        offGridBySize[crate.size].reasons.push(reason);
+      }
+    }
+
+    const offGridEntries = SCU_SIZES.filter((size) => (offGridBySize[size]?.count || 0) > 0).map(
+      (size) => ({
+        size,
+        count: offGridBySize[size].count,
+        scu: offGridBySize[size].scu,
+        reasons: offGridBySize[size].reasons,
+      })
+    );
+
+    return {
+      scopedContractCount: activeContractCount,
+      totalToCollectSCU,
+      totalOnShipSCU,
+      totalScopedSCU,
+      totalDeliveredSCU,
+      totalCratesCount: rawCrates.length,
+      haulableSCU,
+      vaultSCU,
+      manualOnlySCU,
+      shipMaxSizeCounts,
+      crateBreakdown,
+      unassignedCount: unassigned.length,
+      totalOffGridSCU,
+      offGridBySize,
+      offGridEntries,
+      hasFitWarning: unassigned.length > 0 || totalScopedSCU > haulableSCU,
+    };
+  }, [crateScope, acceptedContracts, truckContracts, activeShip]);
 
   // Auto-switch system based on currentShipLocation or truck contracts
   useEffect(() => {
@@ -235,16 +482,49 @@ export const NavMap: React.FC<NavMapProps> = ({
       scu: number;
       completed: boolean;
       nodeMatch: MapNode;
+      containerCounts: Record<number, number>;
+      deliveredScu: number;
+      collectedScu: number;
+      toCollectScu: number;
+      readyToDeliverScu: number;
+      deliveryState: 'none' | 'partial' | 'full';
+      hasMultiplePickupsOneDelivery: boolean;
+      deliveredSizeCounts: Record<number, number>;
+      pendingSizeCounts: Record<number, number>;
     }
 
     const rawPickups: RawStop[] = [];
     const rawDestinations: RawStop[] = [];
 
     for (const c of truckContracts) {
+      const boxLimit = c.maxBox || 32;
+      const singlePayload = c.payloads.length === 1;
+      const contractSummary = getContractDeliverySummary(c);
+
       for (const p of c.payloads) {
+        const payloadPickups = p.pickups || [];
+        const payloadCollectedSCU =
+          payloadPickups.length > 0
+            ? payloadPickups.filter((pk) => pk.completed).reduce((s, pk) => s + pk.scu, 0)
+            : c.containers.filter((b) => b.collected).reduce((s, b) => s + b.size, 0);
+        const payloadTotalPickupSCU =
+          payloadPickups.length > 0
+            ? payloadPickups.reduce((s, pk) => s + pk.scu, 0)
+            : p.qtySCU;
+        const payloadToCollectSCU = Math.max(0, payloadTotalPickupSCU - payloadCollectedSCU);
+        const payloadAlreadyDelivered = (p.destinations || []).reduce(
+          (s, d) => s + (d.completed ? d.scu : Math.min(d.scu, d.deliveredScu || 0)),
+          0
+        );
+        const payloadInHoldSCU = Math.max(0, payloadCollectedSCU - payloadAlreadyDelivered);
+        const payloadMultiPickupOneDest =
+          contractSummary.hasMultiplePickupsOneDelivery ||
+          (payloadPickups.length > 1 && (p.destinations ? p.destinations.length === 1 : Boolean(p.destination)));
+
         if (p.pickups && p.pickups.length > 0) {
           for (const pick of p.pickups) {
             const match = findNodeForLocation(pick.location);
+            const useContractBoxes = singlePayload && p.pickups.length === 1 ? c.containers : undefined;
             rawPickups.push({
               type: 'load',
               location: pick.location,
@@ -255,10 +535,20 @@ export const NavMap: React.FC<NavMapProps> = ({
               scu: pick.scu,
               completed: pick.completed,
               nodeMatch: match,
+              containerCounts: getContainerSizeCounts(pick.scu, boxLimit, useContractBoxes),
+              deliveredScu: 0,
+              collectedScu: pick.completed ? pick.scu : 0,
+              toCollectScu: pick.completed ? 0 : pick.scu,
+              readyToDeliverScu: 0,
+              deliveryState: 'none',
+              hasMultiplePickupsOneDelivery: payloadMultiPickupOneDest,
+              deliveredSizeCounts: {},
+              pendingSizeCounts: {},
             });
           }
         } else if (p.origin) {
           const match = findNodeForLocation(p.origin);
+          const legacyCollected = c.containers.some((box) => box.collected);
           rawPickups.push({
             type: 'load',
             location: p.origin,
@@ -266,14 +556,46 @@ export const NavMap: React.FC<NavMapProps> = ({
             contractName: c.name,
             contractId: c.id,
             scu: p.qtySCU,
-            completed: c.containers.some((box) => box.collected),
+            completed: legacyCollected,
             nodeMatch: match,
+            containerCounts: getContainerSizeCounts(p.qtySCU, boxLimit, singlePayload ? c.containers : undefined),
+            deliveredScu: 0,
+            collectedScu: legacyCollected ? p.qtySCU : 0,
+            toCollectScu: legacyCollected ? 0 : p.qtySCU,
+            readyToDeliverScu: 0,
+            deliveryState: 'none',
+            hasMultiplePickupsOneDelivery: payloadMultiPickupOneDest,
+            deliveredSizeCounts: {},
+            pendingSizeCounts: {},
           });
         }
 
         if (p.destinations && p.destinations.length > 0) {
           for (const dest of p.destinations) {
             const match = findNodeForLocation(dest.location);
+            const useContractBoxes = singlePayload && p.destinations.length === 1 ? c.containers : undefined;
+            const destDelivered = dest.completed ? dest.scu : Math.min(dest.scu, dest.deliveredScu || 0);
+            const destRemaining = Math.max(0, dest.scu - destDelivered);
+            const destReady = dest.completed ? 0 : Math.min(destRemaining, payloadInHoldSCU);
+            const destState: 'none' | 'partial' | 'full' =
+              dest.completed || destDelivered >= dest.scu ? 'full' : destDelivered > 0 ? 'partial' : 'none';
+            const destDeliveredCounts =
+              destDelivered > 0
+                ? getContainerSizeCounts(
+                    destDelivered,
+                    boxLimit,
+                    destState === 'full' ? useContractBoxes : undefined
+                  )
+                : {};
+            const destPendingCounts =
+              destRemaining > 0
+                ? getContainerSizeCounts(
+                    destRemaining,
+                    boxLimit,
+                    destDelivered === 0 ? useContractBoxes : undefined
+                  )
+                : {};
+
             rawDestinations.push({
               type: 'unload',
               location: dest.location,
@@ -284,10 +606,26 @@ export const NavMap: React.FC<NavMapProps> = ({
               scu: dest.scu,
               completed: dest.completed,
               nodeMatch: match,
+              containerCounts: getContainerSizeCounts(dest.scu, boxLimit, useContractBoxes),
+              deliveredScu: destDelivered,
+              collectedScu: payloadCollectedSCU,
+              toCollectScu: payloadToCollectSCU,
+              readyToDeliverScu: destReady,
+              deliveryState: destState,
+              hasMultiplePickupsOneDelivery: payloadMultiPickupOneDest,
+              deliveredSizeCounts: destDeliveredCounts,
+              pendingSizeCounts: destPendingCounts,
             });
           }
         } else if (p.destination) {
           const match = findNodeForLocation(p.destination);
+          const isCompletedLegacy = c.status === 'completed';
+          const destDelivered = isCompletedLegacy ? p.qtySCU : 0;
+          const destRemaining = Math.max(0, p.qtySCU - destDelivered);
+          const destReady = isCompletedLegacy ? 0 : Math.min(destRemaining, payloadCollectedSCU);
+          const destState: 'none' | 'partial' | 'full' = isCompletedLegacy ? 'full' : 'none';
+          const legacyBoxes = singlePayload ? c.containers : undefined;
+
           rawDestinations.push({
             type: 'unload',
             location: p.destination,
@@ -295,8 +633,17 @@ export const NavMap: React.FC<NavMapProps> = ({
             contractName: c.name,
             contractId: c.id,
             scu: p.qtySCU,
-            completed: c.status === 'completed',
+            completed: isCompletedLegacy,
             nodeMatch: match,
+            containerCounts: getContainerSizeCounts(p.qtySCU, boxLimit, legacyBoxes),
+            deliveredScu: destDelivered,
+            collectedScu: payloadCollectedSCU,
+            toCollectScu: payloadToCollectSCU,
+            readyToDeliverScu: destReady,
+            deliveryState: destState,
+            hasMultiplePickupsOneDelivery: payloadMultiPickupOneDest,
+            deliveredSizeCounts: destDelivered > 0 ? getContainerSizeCounts(destDelivered, boxLimit, legacyBoxes) : {},
+            pendingSizeCounts: destRemaining > 0 ? getContainerSizeCounts(destRemaining, boxLimit, legacyBoxes) : {},
           });
         }
       }
@@ -310,9 +657,14 @@ export const NavMap: React.FC<NavMapProps> = ({
       contractId: string;
       stopId?: string;
       scu: number;
+      deliveredScu: number;
+      readyToDeliverScu: number;
+      toCollectScu: number;
+      hasMultiPickupSingleDelivery: boolean;
       completed: boolean;
       nodeMatch: MapNode;
       combinedCount: number;
+      containerCounts: Record<number, number>;
       subStops: {
         contractId: string;
         contractName: string;
@@ -320,6 +672,15 @@ export const NavMap: React.FC<NavMapProps> = ({
         scu: number;
         commodity: string;
         completed: boolean;
+        deliveredScu: number;
+        collectedScu: number;
+        toCollectScu: number;
+        readyToDeliverScu: number;
+        deliveryState: 'none' | 'partial' | 'full';
+        hasMultiplePickupsOneDelivery: boolean;
+        containerCounts: Record<number, number>;
+        deliveredSizeCounts: Record<number, number>;
+        pendingSizeCounts: Record<number, number>;
       }[];
     }
 
@@ -337,6 +698,10 @@ export const NavMap: React.FC<NavMapProps> = ({
       return Object.values(groups).map((group) => {
         const first = group[0];
         const totalSCU = group.reduce((sum, item) => sum + item.scu, 0);
+        const totalDeliveredSCU = group.reduce((sum, item) => sum + item.deliveredScu, 0);
+        const totalReadyToDeliverSCU = group.reduce((sum, item) => sum + item.readyToDeliverScu, 0);
+        const totalToCollectSCU = group.reduce((sum, item) => sum + item.toCollectScu, 0);
+        const hasMultiPickup = group.some((item) => item.hasMultiplePickupsOneDelivery);
         const allCompleted = group.every((item) => item.completed);
         const commodities = Array.from(new Set(group.map((item) => item.commodity)));
         const commodityLabel = commodities.length === 1 ? commodities[0] : commodities.join(', ');
@@ -345,6 +710,7 @@ export const NavMap: React.FC<NavMapProps> = ({
           contractNames.length === 1
             ? contractNames[0]
             : `${contractNames.length} Contracts (${contractNames.join(' + ')})`;
+        const mergedCounts = mergeContainerSizeCounts(group.map((item) => item.containerCounts));
 
         return {
           type: first.type,
@@ -354,9 +720,14 @@ export const NavMap: React.FC<NavMapProps> = ({
           contractId: first.contractId,
           stopId: group.length === 1 ? first.stopId : undefined,
           scu: totalSCU,
+          deliveredScu: totalDeliveredSCU,
+          readyToDeliverScu: totalReadyToDeliverSCU,
+          toCollectScu: totalToCollectSCU,
+          hasMultiPickupSingleDelivery: hasMultiPickup,
           completed: allCompleted,
           nodeMatch: first.nodeMatch,
           combinedCount: group.length,
+          containerCounts: mergedCounts,
           subStops: group.map((s) => ({
             contractId: s.contractId,
             contractName: s.contractName,
@@ -364,6 +735,15 @@ export const NavMap: React.FC<NavMapProps> = ({
             scu: s.scu,
             commodity: s.commodity,
             completed: s.completed,
+            deliveredScu: s.deliveredScu,
+            collectedScu: s.collectedScu,
+            toCollectScu: s.toCollectScu,
+            readyToDeliverScu: s.readyToDeliverScu,
+            deliveryState: s.deliveryState,
+            hasMultiplePickupsOneDelivery: s.hasMultiplePickupsOneDelivery,
+            containerCounts: s.containerCounts,
+            deliveredSizeCounts: s.deliveredSizeCounts,
+            pendingSizeCounts: s.pendingSizeCounts,
           })),
         };
       });
@@ -443,6 +823,7 @@ export const NavMap: React.FC<NavMapProps> = ({
         distFromPrevGm: legDist,
         isNextTarget: idx === nextTargetIdx,
         combinedCount: stop.combinedCount,
+        containerCounts: stop.containerCounts,
         subStops: stop.subStops,
       };
     });
@@ -476,29 +857,90 @@ export const NavMap: React.FC<NavMapProps> = ({
     setTimerResetTrigger((n) => n + 1);
   };
 
-  // Mouse pan handlers
+  // Lightweight 3D orbital plane projection (Z-axis yaw + X-axis pitch + subtle perspective)
+  const projectOrbital = useCallback(
+    (worldX: number, worldY: number, worldZ: number = 0) => {
+      const cosY = Math.cos(yaw);
+      const sinY = Math.sin(yaw);
+      const cosP = Math.cos(pitch);
+      const sinP = Math.sin(pitch);
+
+      const rx = worldX * cosY - worldY * sinY;
+      const ry = worldX * sinY + worldY * cosY;
+
+      const screenY = ry * cosP - worldZ * sinP;
+      const depth = ry * sinP + worldZ * cosP;
+
+      const cameraDist = 980;
+      const pScale = pitch > 0.01 ? cameraDist / Math.max(320, cameraDist - depth * 0.55) : 1;
+
+      return {
+        x: centerX + rx * pScale,
+        y: centerY + screenY * pScale,
+        depth,
+        scale: pScale,
+      };
+    },
+    [yaw, pitch]
+  );
+
+  // Mouse 3D rotate & pan handlers
   const handleMouseDown = (e: React.MouseEvent) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, a, input, [data-map-inspector="true"]')) {
+      return;
+    }
+    const shouldPan = e.button === 2 || e.button === 1 || e.shiftKey || dragMode === 'pan';
+    setDragAction(shouldPan ? 'pan' : 'rotate');
     setIsDragging(true);
-    setDragStart({ x: e.clientX - pan.x, y: e.clientY - pan.y });
+    setDragStart({ x: e.clientX, y: e.clientY });
   };
 
   const handleMouseMove = (e: React.MouseEvent) => {
     if (!isDragging) return;
-    setPan({
-      x: e.clientX - dragStart.x,
-      y: e.clientY - dragStart.y,
-    });
+    const dx = e.clientX - dragStart.x;
+    const dy = e.clientY - dragStart.y;
+    setDragStart({ x: e.clientX, y: e.clientY });
+
+    if (dragAction === 'pan') {
+      setPan((prev) => ({ x: prev.x + dx, y: prev.y + dy }));
+    } else {
+      setYaw((prev) => prev - dx * 0.008);
+      setPitch((prev) => Math.min(1.18, Math.max(0, prev - dy * 0.006)));
+    }
   };
 
   const handleMouseUp = () => {
     setIsDragging(false);
   };
 
-  const handleWheel = (e: React.WheelEvent) => {
-    e.preventDefault();
-    const delta = e.deltaY < 0 ? 0.15 : -0.15;
-    setZoom((prev) => Math.min(Math.max(0.4, prev + delta), 2.5));
-  };
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const handleNativeWheel = (e: WheelEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inspector = target?.closest('[data-map-inspector="true"]') as HTMLElement | null;
+      if (inspector && inspector.scrollHeight > inspector.clientHeight) {
+        const atTop = inspector.scrollTop <= 0 && e.deltaY < 0;
+        const atBottom =
+          inspector.scrollTop + inspector.clientHeight >= inspector.scrollHeight - 1 && e.deltaY > 0;
+        if (!atTop && !atBottom) {
+          return;
+        }
+        e.preventDefault();
+        return;
+      }
+
+      e.preventDefault();
+      e.stopPropagation();
+      const delta = e.deltaY < 0 ? 0.15 : -0.15;
+      setZoom((prev) => Math.min(Math.max(0.4, prev + delta), 2.5));
+    };
+
+    el.addEventListener('wheel', handleNativeWheel, { passive: false });
+    return () => el.removeEventListener('wheel', handleNativeWheel);
+  }, []);
 
   const handleDoubleClick = () => {
     setZoom((prev) => (prev < 1.6 ? prev + 0.4 : 1));
@@ -507,6 +949,8 @@ export const NavMap: React.FC<NavMapProps> = ({
   const handleReset = () => {
     setZoom(1);
     setPan({ x: 0, y: 0 });
+    setYaw(0);
+    setPitch(DEFAULT_PITCH);
   };
 
   return (
@@ -554,9 +998,9 @@ export const NavMap: React.FC<NavMapProps> = ({
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
         onMouseLeave={handleMouseUp}
-        onWheel={handleWheel}
         onDoubleClick={handleDoubleClick}
-        className="w-full h-[540px] lg:h-[620px] 2xl:h-[720px] bg-[#080e1b] border border-[#1b2b45] rounded-2xl relative overflow-hidden select-none cursor-grab active:cursor-grabbing flex flex-col shadow-[0_8px_30px_rgba(0,0,0,0.5)]"
+        onContextMenu={(e) => e.preventDefault()}
+        className="w-full h-[540px] lg:h-[620px] 2xl:h-[720px] bg-[#080e1b] border border-[#1b2b45] rounded-2xl relative overflow-hidden overscroll-contain select-none cursor-grab active:cursor-grabbing flex flex-col shadow-[0_8px_30px_rgba(0,0,0,0.5)]"
       >
           {/* Top Left System Selector Tabs */}
           <div className="absolute top-4 left-4 z-20 flex flex-col gap-1.5">
@@ -614,7 +1058,8 @@ export const NavMap: React.FC<NavMapProps> = ({
           {/* Interactive Celestial Body & Station Inspector */}
           {selectedNode && (
             <div
-              className="absolute top-4 right-4 z-30 w-80 sm:w-96 max-h-[85%] overflow-y-auto bg-[#0a1222]/95 backdrop-blur-md border border-[#203656] rounded-2xl p-4 shadow-2xl text-xs font-mono space-y-3 pointer-events-auto animate-fadeIn"
+              data-map-inspector="true"
+              className="absolute top-4 right-4 z-30 w-80 sm:w-96 max-h-[85%] overflow-y-auto overscroll-contain bg-[#0a1222]/95 backdrop-blur-md border border-[#203656] rounded-2xl p-4 shadow-2xl text-xs font-mono space-y-3 pointer-events-auto animate-fadeIn"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-[#182942]">
@@ -645,6 +1090,27 @@ export const NavMap: React.FC<NavMapProps> = ({
                   <span className="text-slate-500 block text-[9px] uppercase font-bold">Jurisdiction</span>
                   <span className="text-teal-300 font-bold truncate block">{selectedNode.faction || selectedNode.security}</span>
                 </div>
+                {(selectedNode.type === 'gateway' || selectedNode.type === 'station' || selectedNode.cargoElevator) && (
+                  <div className="col-span-2 pt-1.5 border-t border-[#142236] flex items-center justify-between gap-2">
+                    <span className="text-slate-500 text-[9px] uppercase font-bold shrink-0">Cargo Capability</span>
+                    {(() => {
+                      const nodeElType = selectedNode.cargoElevator || getCargoElevatorType(selectedNode.name);
+                      const isNodeExt = nodeElType === 'external';
+                      return (
+                        <span
+                          title={getCargoElevatorTooltip(nodeElType)}
+                          className={`text-[9px] font-bold px-2 py-0.5 rounded tracking-wide text-right ${
+                            isNodeExt
+                              ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-500/40'
+                              : 'bg-amber-950/80 text-amber-300 border border-amber-500/40'
+                          }`}
+                        >
+                          {getCargoElevatorLabel(nodeElType, 'full')}
+                        </span>
+                      );
+                    })()}
+                  </div>
+                )}
               </div>
 
               {selectedNode.description && (
@@ -652,6 +1118,39 @@ export const NavMap: React.FC<NavMapProps> = ({
                   {selectedNode.description}
                 </p>
               )}
+
+              {/* Active Station / Node Cargo Crate Breakdown */}
+              {(() => {
+                const nodeWaypoints = optimizedWaypoints.filter((w) => w.nodeMatch?.id === selectedNode.id);
+                if (nodeWaypoints.length === 0) return null;
+                const nodeTotalSCU = nodeWaypoints.reduce((sum, w) => sum + w.scu, 0);
+                const nodeMergedCounts = getSortedSizeCountEntries(
+                  mergeContainerSizeCounts(nodeWaypoints.map((w) => w.containerCounts || {}))
+                );
+                return (
+                  <div className="p-2.5 rounded-xl bg-[#07131e] border border-teal-500/40 space-y-2">
+                    <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-teal-300">
+                      <span className="flex items-center gap-1.5">
+                        <Box className="w-3.5 h-3.5 text-teal-400" />
+                        <span>ACTIVE CARGO AT SECTOR ({nodeWaypoints.length} {nodeWaypoints.length === 1 ? 'STOP' : 'STOPS'})</span>
+                      </span>
+                      <span className="text-white">{nodeTotalSCU} SCU</span>
+                    </div>
+                    {nodeMergedCounts.length > 0 && (
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {nodeMergedCounts.map(({ size, count }) => (
+                          <span
+                            key={size}
+                            className="text-[10px] font-bold px-2 py-0.5 rounded bg-teal-500/15 text-teal-200 border border-teal-500/40 tabular-nums"
+                          >
+                            {count} pcs size {size} SCU
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Sub-Stations & Surface Outposts List */}
               {selectedNode.subStations && selectedNode.subStations.length > 0 && (
@@ -661,7 +1160,16 @@ export const NavMap: React.FC<NavMapProps> = ({
                   </div>
                   <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
                     {selectedNode.subStations.map((sub) => {
-                      const isElevatorExt = (sub.cargoElevator || getCargoElevatorType(sub.name)) === 'external';
+                      const subElType = sub.cargoElevator || getCargoElevatorType(sub.name);
+                      const isElevatorExt = subElType === 'external';
+                      const subWaypoints = optimizedWaypoints.filter(
+                        (w) => w.location.trim().toLowerCase() === sub.name.trim().toLowerCase()
+                      );
+                      const subCrateCounts = subWaypoints.length > 0
+                        ? getSortedSizeCountEntries(
+                            mergeContainerSizeCounts(subWaypoints.map((w) => w.containerCounts || {}))
+                          )
+                        : [];
                       return (
                         <div key={sub.id} className="p-2.5 rounded-xl bg-[#080f1e] border border-[#17263d] space-y-1.5">
                           <div className="flex items-start justify-between gap-1.5">
@@ -669,14 +1177,29 @@ export const NavMap: React.FC<NavMapProps> = ({
                               <span className="font-bold text-slate-100 truncate block text-[12px]">{sub.name}</span>
                               <span className="text-[10px] text-slate-400 capitalize">{sub.type} · {sub.faction || 'Independent'}</span>
                             </div>
-                            <span className={`text-[8px] font-bold px-1.5 py-0.5 rounded uppercase tracking-wider shrink-0 ${
-                              isElevatorExt
-                                ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-500/40 shadow-sm'
-                                : 'bg-amber-950/80 text-amber-300 border border-amber-500/40'
-                            }`}>
-                              {isElevatorExt ? 'EXT ELEVATOR' : 'HANGAR ONLY'}
+                            <span
+                              title={getCargoElevatorTooltip(subElType)}
+                              className={`text-[8px] font-bold px-1.5 py-0.5 rounded uppercase tracking-wider shrink-0 whitespace-nowrap ${
+                                isElevatorExt
+                                  ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-500/40 shadow-sm'
+                                  : 'bg-amber-950/80 text-amber-300 border border-amber-500/40'
+                              }`}
+                            >
+                              {getCargoElevatorLabel(subElType, 'compact')}
                             </span>
                           </div>
+                          {subCrateCounts.length > 0 && (
+                            <div className="flex items-center gap-1 flex-wrap pt-0.5">
+                              {subCrateCounts.map(({ size, count }) => (
+                                <span
+                                  key={size}
+                                  className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-teal-950/80 text-teal-300 border border-teal-700/50"
+                                >
+                                  {count} pcs × {size} SCU
+                                </span>
+                              ))}
+                            </div>
+                          )}
                           {sub.description && (
                             <p className="text-[10px] text-slate-400 line-clamp-2 leading-relaxed">
                               {sub.description}
@@ -743,82 +1266,106 @@ export const NavMap: React.FC<NavMapProps> = ({
               transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}
               style={{ transformOrigin: '360px 270px' }}
             >
-              {/* Background fine grid */}
-              <g opacity="0.08">
-                {Array.from({ length: 15 }).map((_, i) => (
-                  <line
-                    key={`h-${i}`}
-                    x1="-500"
-                    y1={i * 80 - 300}
-                    x2="1300"
-                    y2={i * 80 - 300}
-                    stroke="#38d9b9"
-                    strokeWidth="1"
-                  />
-                ))}
-                {Array.from({ length: 20 }).map((_, i) => (
-                  <line
-                    key={`v-${i}`}
-                    x1={i * 80 - 300}
-                    y1="-500"
-                    x2={i * 80 - 300}
-                    y2="1100"
-                    stroke="#38d9b9"
-                    strokeWidth="1"
-                  />
-                ))}
+              {/* Background 3D holographic grid */}
+              <g opacity="0.1">
+                {Array.from({ length: 11 }).map((_, i) => {
+                  const coord = (i - 5) * 90;
+                  const hStart = projectOrbital(-450, coord, 0);
+                  const hEnd = projectOrbital(450, coord, 0);
+                  const vStart = projectOrbital(coord, -450, 0);
+                  const vEnd = projectOrbital(coord, 450, 0);
+                  return (
+                    <React.Fragment key={`grid-${i}`}>
+                      <line
+                        x1={hStart.x}
+                        y1={hStart.y}
+                        x2={hEnd.x}
+                        y2={hEnd.y}
+                        stroke="#38d9b9"
+                        strokeWidth="1"
+                      />
+                      <line
+                        x1={vStart.x}
+                        y1={vStart.y}
+                        x2={vEnd.x}
+                        y2={vEnd.y}
+                        stroke="#38d9b9"
+                        strokeWidth="1"
+                      />
+                    </React.Fragment>
+                  );
+                })}
               </g>
 
-              {/* Orbit rings */}
-              {currentSystemData.nodes.map((node) => (
-                <circle
-                  key={`orbit-${node.id}`}
-                  cx={centerX}
-                  cy={centerY}
-                  r={node.orbitRadius}
-                  fill="none"
-                  stroke="#1c2c44"
-                  strokeWidth="1"
-                  strokeDasharray={node.type === 'gateway' ? '3 3' : 'none'}
-                  opacity={node.type === 'gateway' ? 0.35 : 0.6}
-                />
-              ))}
+              {/* Orbit rings (3D projected ellipses) */}
+              {currentSystemData.nodes.map((node) => {
+                const segments = 48;
+                const dParts: string[] = [];
+                for (let s = 0; s < segments; s++) {
+                  const theta = (s / segments) * Math.PI * 2;
+                  const pt = projectOrbital(
+                    node.orbitRadius * Math.cos(theta),
+                    node.orbitRadius * Math.sin(theta),
+                    0
+                  );
+                  dParts.push(`${s === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`);
+                }
+                dParts.push('Z');
+                return (
+                  <path
+                    key={`orbit-${node.id}`}
+                    d={dParts.join(' ')}
+                    fill="none"
+                    stroke="#1c2c44"
+                    strokeWidth="1"
+                    strokeDasharray={node.type === 'gateway' ? '3 3' : 'none'}
+                    opacity={node.type === 'gateway' ? 0.35 : 0.6}
+                  />
+                );
+              })}
 
               {/* Central Star */}
-              <circle
-                cx={centerX}
-                cy={centerY}
-                r={26}
-                fill="url(#starGlow)"
-              />
-              <circle
-                cx={centerX}
-                cy={centerY}
-                r={12}
-                fill={currentSystemData.starColor}
-              />
-              <text
-                x={centerX}
-                y={centerY + 34}
-                textAnchor="middle"
-                className="font-scifi text-[10px] font-bold tracking-widest fill-slate-400 select-none uppercase"
-              >
-                {currentSystemData.name}
-              </text>
+              {(() => {
+                const starPt = projectOrbital(0, 0, 0);
+                return (
+                  <>
+                    <circle
+                      cx={starPt.x}
+                      cy={starPt.y}
+                      r={26}
+                      fill="url(#starGlow)"
+                    />
+                    <circle
+                      cx={starPt.x}
+                      cy={starPt.y}
+                      r={12}
+                      fill={currentSystemData.starColor}
+                    />
+                    <text
+                      x={starPt.x}
+                      y={starPt.y + 34}
+                      textAnchor="middle"
+                      className="font-scifi text-[10px] font-bold tracking-widest fill-slate-400 select-none uppercase"
+                    >
+                      {currentSystemData.name}
+                    </text>
+                  </>
+                );
+              })()}
 
               {/* Waypoint Trajectory Flight Paths */}
-              {/* User requested:
-                  - Solid line for completed legs
-                  - Dotted line for upcoming legs
-                  - Glow/indicator on the next location */}
               {optimizedWaypoints.length > 0 && (() => {
-                // Prepend player's ship node as origin if known
                 const pathNodes: { x: number; y: number; isCompleted: boolean; isNextTarget: boolean }[] = [];
 
                 if (shipNode) {
+                  const shipProj = projectOrbital(
+                    shipNode.orbitRadius * Math.cos(shipNode.angle),
+                    shipNode.orbitRadius * Math.sin(shipNode.angle),
+                    0
+                  );
                   pathNodes.push({
-                    x: centerX + shipNode.orbitRadius * Math.cos(shipNode.angle),
-                    y: centerY + shipNode.orbitRadius * Math.sin(shipNode.angle),
+                    x: shipProj.x,
+                    y: shipProj.y,
                     isCompleted: true,
                     isNextTarget: false,
                   });
@@ -826,27 +1373,28 @@ export const NavMap: React.FC<NavMapProps> = ({
 
                 for (const wp of optimizedWaypoints) {
                   if (wp.nodeMatch) {
+                    const wpProj = projectOrbital(
+                      wp.nodeMatch.orbitRadius * Math.cos(wp.nodeMatch.angle),
+                      wp.nodeMatch.orbitRadius * Math.sin(wp.nodeMatch.angle),
+                      0
+                    );
                     pathNodes.push({
-                      x: centerX + wp.nodeMatch.orbitRadius * Math.cos(wp.nodeMatch.angle),
-                      y: centerY + wp.nodeMatch.orbitRadius * Math.sin(wp.nodeMatch.angle),
+                      x: wpProj.x,
+                      y: wpProj.y,
                       isCompleted: wp.completed,
                       isNextTarget: wp.isNextTarget,
                     });
                   }
                 }
 
-                // Render segment by segment
                 return pathNodes.map((pt, i) => {
                   if (i === 0) return null;
                   const prev = pathNodes[i - 1];
-
-                  // If this destination point is completed: SOLID glowing line
                   const isSolid = pt.isCompleted;
                   const isNextLeg = pt.isNextTarget;
 
                   return (
                     <g key={`leg-${i}`}>
-                      {/* Lightweight glow underlay if completed (no expensive SVG blur filter) */}
                       {isSolid && (
                         <line
                           x1={prev.x}
@@ -876,267 +1424,285 @@ export const NavMap: React.FC<NavMapProps> = ({
               })()}
 
               {/* Player Ship Current Position Marker */}
-              {shipNode && (
-                <g transform={`translate(${centerX + shipNode.orbitRadius * Math.cos(shipNode.angle) - 20}, ${centerY + shipNode.orbitRadius * Math.sin(shipNode.angle) - 20})`}>
-                  {/* Stationary centered pulse */}
-                  <circle cx={20} cy={20} r={12} fill="none" stroke="#38d9b9" strokeWidth="1.5">
-                    <animate attributeName="r" from="10" to="24" dur="2s" repeatCount="indefinite" />
-                    <animate attributeName="opacity" from="0.6" to="0" dur="2s" repeatCount="indefinite" />
-                  </circle>
-                  <circle cx={20} cy={20} r={9} fill="#0b1726" stroke="#38d9b9" strokeWidth="2" />
-                  <polygon points="20,13 25,25 20,22 15,25" fill="#38d9b9" />
-                  <text x={20} y={35} textAnchor="middle" className="text-[8px] font-mono font-bold fill-teal-300 select-none">
-                    YOUR SHIP
-                  </text>
-                </g>
-              )}
-
-              {/* Celestial Bodies & Stations */}
-              {currentSystemData.nodes.map((node) => {
-                const posX = centerX + node.orbitRadius * Math.cos(node.angle);
-                const posY = centerY + node.orbitRadius * Math.sin(node.angle);
-
-                // Check if this node has active waypoint(s)
-                const nodeWaypoints = optimizedWaypoints.filter(
-                  (w) => w.nodeMatch?.id === node.id
+              {shipNode && (() => {
+                const shipProj = projectOrbital(
+                  shipNode.orbitRadius * Math.cos(shipNode.angle),
+                  shipNode.orbitRadius * Math.sin(shipNode.angle),
+                  0
                 );
-                const activeStop = nodeWaypoints[0];
-                const hasNextTarget = nodeWaypoints.some((w) => w.isNextTarget);
-                const isAllCompleted = nodeWaypoints.length > 0 && nodeWaypoints.every((w) => w.completed);
-                const isGateway = node.type === 'gateway';
-
                 return (
-                  <g
-                    key={node.id}
-                    className="cursor-pointer transition-transform duration-200"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setSelectedNode(node);
-                    }}
-                    onMouseEnter={() => setHoveredNode(node)}
-                    onMouseLeave={() => setHoveredNode(null)}
-                  >
-                    {/* User requested: Radar Ping Ripple & Target Indicator strictly centered on target */}
-                    {hasNextTarget && (
-                      <g>
-                        {/* Concentric stationary ripples */}
-                        <circle
-                          cx={posX}
-                          cy={posY}
-                          r={node.size + 4}
-                          fill="none"
-                          stroke="#38d9b9"
-                          strokeWidth="2"
-                        >
-                          <animate
-                            attributeName="r"
-                            from={node.size + 4}
-                            to={node.size + 24}
-                            dur="1.8s"
-                            repeatCount="indefinite"
-                          />
-                          <animate
-                            attributeName="opacity"
-                            from="0.85"
-                            to="0"
-                            dur="1.8s"
-                            repeatCount="indefinite"
-                          />
-                        </circle>
-                        <circle
-                          cx={posX}
-                          cy={posY}
-                          r={node.size + 4}
-                          fill="none"
-                          stroke="#38d9b9"
-                          strokeWidth="1.5"
-                        >
-                          <animate
-                            attributeName="r"
-                            from={node.size + 4}
-                            to={node.size + 24}
-                            begin="0.9s"
-                            dur="1.8s"
-                            repeatCount="indefinite"
-                          />
-                          <animate
-                            attributeName="opacity"
-                            from="0.85"
-                            to="0"
-                            begin="0.9s"
-                            dur="1.8s"
-                            repeatCount="indefinite"
-                          />
-                        </circle>
-                        {/* Static dashed inner ring */}
-                        <circle
-                          cx={posX}
-                          cy={posY}
-                          r={node.size + 8}
-                          fill="none"
-                          stroke="#38d9b9"
-                          strokeWidth="1.5"
-                          strokeDasharray="3 3"
-                          opacity="0.8"
-                        />
-                        {/* Target reticle ticks */}
-                        <line x1={posX - node.size - 14} y1={posY} x2={posX - node.size - 5} y2={posY} stroke="#38d9b9" strokeWidth="2" />
-                        <line x1={posX + node.size + 5} y1={posY} x2={posX + node.size + 14} y2={posY} stroke="#38d9b9" strokeWidth="2" />
-                        <line x1={posX} y1={posY - node.size - 14} x2={posX} y2={posY - node.size - 5} stroke="#38d9b9" strokeWidth="2" />
-                        <line x1={posX} y1={posY + node.size + 5} x2={posX} y2={posY + node.size + 14} stroke="#38d9b9" strokeWidth="2" />
-                      </g>
-                    )}
-
-                    {/* Node celestial body */}
-                    <circle
-                      cx={posX}
-                      cy={posY}
-                      r={node.size}
-                      fill={node.color}
-                      stroke={
-                        hasNextTarget
-                          ? '#38d9b9'
-                          : activeStop
-                          ? isAllCompleted
-                            ? '#38d9b9'
-                            : activeStop.type === 'load'
-                            ? '#38d9b9'
-                            : '#c084fc'
-                          : '#253b5c'
-                      }
-                      strokeWidth={hasNextTarget ? 3 : activeStop ? 2.5 : 1}
-                      opacity={activeStop ? 1 : 0.9}
-                      filter={hasNextTarget ? 'url(#glowTarget)' : undefined}
-                    />
-
-                    {/* Sub-station moons/satellites */}
-                    {node.subStations?.slice(0, 4).map((sub, sidx) => {
-                      const subAngle = node.angle + (sidx + 1) * 0.9;
-                      const subX = posX + 22 * Math.cos(subAngle);
-                      const subY = posY + 22 * Math.sin(subAngle);
-                      return (
-                        <g key={sub.id}>
-                          <circle
-                            cx={subX}
-                            cy={subY}
-                            r={3}
-                            fill="#64748b"
-                            opacity="0.75"
-                          />
-                          <text
-                            x={subX + 5}
-                            y={subY + 3}
-                            className="text-[8px] font-mono fill-slate-400 select-none"
-                          >
-                            {sub.name}
-                          </text>
-                        </g>
-                      );
-                    })}
-
-                    {/* Main Node Label */}
-                    <text
-                      x={posX}
-                      y={posY - node.size - 6}
-                      textAnchor="middle"
-                      className={`font-mono select-none ${
-                        isGateway
-                          ? 'text-[10px] font-semibold fill-purple-300'
-                          : hasNextTarget
-                          ? 'text-[12px] font-bold fill-teal-200'
-                          : 'text-[11px] font-bold fill-slate-200'
-                      }`}
-                    >
-                      {node.name}
+                  <g transform={`translate(${shipProj.x - 20}, ${shipProj.y - 20})`}>
+                    <circle cx={20} cy={20} r={12} fill="none" stroke="#38d9b9" strokeWidth="1.5">
+                      <animate attributeName="r" from="10" to="24" dur="2s" repeatCount="indefinite" />
+                      <animate attributeName="opacity" from="0.6" to="0" dur="2s" repeatCount="indefinite" />
+                    </circle>
+                    <circle cx={20} cy={20} r={9} fill="#0b1726" stroke="#38d9b9" strokeWidth="2" />
+                    <polygon points="20,13 25,25 20,22 15,25" fill="#38d9b9" />
+                    <text x={20} y={35} textAnchor="middle" className="text-[8px] font-mono font-bold fill-teal-300 select-none">
+                      YOUR SHIP
                     </text>
+                  </g>
+                );
+              })()}
 
-                    {/* Active Waypoint Badge Number */}
-                    {activeStop && (
-                      <g transform={`translate(${posX}, ${posY + node.size + 14})`}>
-                        <circle
-                          cx={0}
-                          cy={0}
-                          r={10}
-                          fill={isAllCompleted ? '#092a2a' : hasNextTarget ? '#0a3536' : activeStop.type === 'load' ? '#0f2c31' : '#271938'}
-                          stroke={isAllCompleted ? '#38d9b9' : hasNextTarget ? '#38d9b9' : activeStop.type === 'load' ? '#38d9b9' : '#c084fc'}
-                          strokeWidth="2"
-                        />
-                        {isAllCompleted ? (
-                          <path
-                            d="M -3 0 L -1 3 L 4 -2"
+              {/* Celestial Bodies & Stations (depth-sorted back to front in 3D space) */}
+              {currentSystemData.nodes
+                .map((node) => ({
+                  node,
+                  proj: projectOrbital(
+                    node.orbitRadius * Math.cos(node.angle),
+                    node.orbitRadius * Math.sin(node.angle),
+                    0
+                  ),
+                }))
+                .sort((a, b) => a.proj.depth - b.proj.depth)
+                .map(({ node, proj }) => {
+                  const posX = proj.x;
+                  const posY = proj.y;
+                  const nodeRadius = Math.max(3, node.size * proj.scale);
+                  const wx = node.orbitRadius * Math.cos(node.angle);
+                  const wy = node.orbitRadius * Math.sin(node.angle);
+
+                  const nodeWaypoints = optimizedWaypoints.filter(
+                    (w) => w.nodeMatch?.id === node.id
+                  );
+                  const activeStop = nodeWaypoints[0];
+                  const hasNextTarget = nodeWaypoints.some((w) => w.isNextTarget);
+                  const isAllCompleted = nodeWaypoints.length > 0 && nodeWaypoints.every((w) => w.completed);
+                  const isGateway = node.type === 'gateway';
+
+                  return (
+                    <g
+                      key={node.id}
+                      className="cursor-pointer transition-transform duration-200"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedNode(node);
+                      }}
+                      onMouseEnter={() => setHoveredNode(node)}
+                      onMouseLeave={() => setHoveredNode(null)}
+                    >
+                      {/* Radar Ping Ripple & Target Indicator strictly centered on target */}
+                      {hasNextTarget && (
+                        <g>
+                          <circle
+                            cx={posX}
+                            cy={posY}
+                            r={nodeRadius + 4}
                             fill="none"
                             stroke="#38d9b9"
                             strokeWidth="2"
-                          />
-                        ) : (
-                          <text
-                            x={0}
-                            y={3.5}
-                            textAnchor="middle"
-                            className="text-[10px] font-mono font-bold fill-white select-none"
                           >
-                            {activeStop.orderIndex}
-                          </text>
-                        )}
+                            <animate
+                              attributeName="r"
+                              from={nodeRadius + 4}
+                              to={nodeRadius + 24}
+                              dur="1.8s"
+                              repeatCount="indefinite"
+                            />
+                            <animate
+                              attributeName="opacity"
+                              from="0.85"
+                              to="0"
+                              dur="1.8s"
+                              repeatCount="indefinite"
+                            />
+                          </circle>
+                          <circle
+                            cx={posX}
+                            cy={posY}
+                            r={nodeRadius + 4}
+                            fill="none"
+                            stroke="#38d9b9"
+                            strokeWidth="1.5"
+                          >
+                            <animate
+                              attributeName="r"
+                              from={nodeRadius + 4}
+                              to={nodeRadius + 24}
+                              begin="0.9s"
+                              dur="1.8s"
+                              repeatCount="indefinite"
+                            />
+                            <animate
+                              attributeName="opacity"
+                              from="0.85"
+                              to="0"
+                              begin="0.9s"
+                              dur="1.8s"
+                              repeatCount="indefinite"
+                            />
+                          </circle>
+                          <circle
+                            cx={posX}
+                            cy={posY}
+                            r={nodeRadius + 8}
+                            fill="none"
+                            stroke="#38d9b9"
+                            strokeWidth="1.5"
+                            strokeDasharray="3 3"
+                            opacity="0.8"
+                          />
+                          <line x1={posX - nodeRadius - 14} y1={posY} x2={posX - nodeRadius - 5} y2={posY} stroke="#38d9b9" strokeWidth="2" />
+                          <line x1={posX + nodeRadius + 5} y1={posY} x2={posX + nodeRadius + 14} y2={posY} stroke="#38d9b9" strokeWidth="2" />
+                          <line x1={posX} y1={posY - nodeRadius - 14} x2={posX} y2={posY - nodeRadius - 5} stroke="#38d9b9" strokeWidth="2" />
+                          <line x1={posX} y1={posY + nodeRadius + 5} x2={posX} y2={posY + nodeRadius + 14} stroke="#38d9b9" strokeWidth="2" />
+                        </g>
+                      )}
 
-                        {/* NEXT TARGET Text Badge */}
-                        {hasNextTarget && (
-                          <g transform="translate(0, 16)">
-                            <rect
-                              x={-35}
-                              y={-7}
-                              width={70}
-                              height={14}
-                              rx={4}
-                              fill="#0b2226"
+                      {/* Node celestial body */}
+                      <circle
+                        cx={posX}
+                        cy={posY}
+                        r={nodeRadius}
+                        fill={node.color}
+                        stroke={
+                          hasNextTarget
+                            ? '#38d9b9'
+                            : activeStop
+                            ? isAllCompleted
+                              ? '#38d9b9'
+                              : activeStop.type === 'load'
+                              ? '#38d9b9'
+                              : '#c084fc'
+                            : '#253b5c'
+                        }
+                        strokeWidth={hasNextTarget ? 3 : activeStop ? 2.5 : 1}
+                        opacity={activeStop ? 1 : 0.9}
+                        filter={hasNextTarget ? 'url(#glowTarget)' : undefined}
+                      />
+
+                      {/* Sub-station moons/satellites projected in 3D */}
+                      {node.subStations?.slice(0, 4).map((sub, sidx) => {
+                        const subAngle = node.angle + (sidx + 1) * 0.9;
+                        const subProj = projectOrbital(
+                          wx + 22 * Math.cos(subAngle),
+                          wy + 22 * Math.sin(subAngle),
+                          0
+                        );
+                        return (
+                          <g key={sub.id}>
+                            <circle
+                              cx={subProj.x}
+                              cy={subProj.y}
+                              r={Math.max(2.2, 3 * subProj.scale)}
+                              fill="#64748b"
+                              opacity="0.75"
+                            />
+                            <text
+                              x={subProj.x + 5}
+                              y={subProj.y + 3}
+                              className="text-[8px] font-mono fill-slate-400 select-none"
+                            >
+                              {sub.name}
+                            </text>
+                          </g>
+                        );
+                      })}
+
+                      {/* Main Node Label */}
+                      <text
+                        x={posX}
+                        y={posY - nodeRadius - 6}
+                        textAnchor="middle"
+                        className={`font-mono select-none ${
+                          isGateway
+                            ? 'text-[10px] font-semibold fill-purple-300'
+                            : hasNextTarget
+                            ? 'text-[12px] font-bold fill-teal-200'
+                            : 'text-[11px] font-bold fill-slate-200'
+                        }`}
+                      >
+                        {node.name}
+                      </text>
+
+                      {/* Active Waypoint Badge Number */}
+                      {activeStop && (
+                        <g transform={`translate(${posX}, ${posY + nodeRadius + 14})`}>
+                          <circle
+                            cx={0}
+                            cy={0}
+                            r={10}
+                            fill={isAllCompleted ? '#092a2a' : hasNextTarget ? '#0a3536' : activeStop.type === 'load' ? '#0f2c31' : '#271938'}
+                            stroke={isAllCompleted ? '#38d9b9' : hasNextTarget ? '#38d9b9' : activeStop.type === 'load' ? '#38d9b9' : '#c084fc'}
+                            strokeWidth="2"
+                          />
+                          {isAllCompleted ? (
+                            <path
+                              d="M -3 0 L -1 3 L 4 -2"
+                              fill="none"
                               stroke="#38d9b9"
-                              strokeWidth={1}
+                              strokeWidth="2"
                             />
+                          ) : (
                             <text
                               x={0}
-                              y={3}
+                              y={3.5}
                               textAnchor="middle"
-                              className="text-[8px] font-mono font-bold fill-teal-300 select-none"
+                              className="text-[10px] font-mono font-bold fill-white select-none"
                             >
-                              NEXT TARGET
+                              {activeStop.orderIndex}
                             </text>
-                          </g>
-                        )}
+                          )}
 
-                        {/* Combined Waypoint Badge on SVG */}
-                        {activeStop.combinedCount && activeStop.combinedCount > 1 && (
-                          <g transform={`translate(0, ${hasNextTarget ? 32 : 16})`}>
-                            <rect
-                              x={-42}
-                              y={-7}
-                              width={84}
-                              height={14}
-                              rx={4}
-                              fill="#1e1b4b"
-                              stroke="#818cf8"
-                              strokeWidth={1}
-                            />
-                            <text
-                              x={0}
-                              y={3}
-                              textAnchor="middle"
-                              className="text-[8px] font-mono font-bold fill-indigo-200 select-none"
-                            >
-                              {activeStop.combinedCount}× COMBINED
-                            </text>
-                          </g>
-                        )}
-                      </g>
-                    )}
-                  </g>
-                );
-              })}
+                          {/* NEXT TARGET Text Badge */}
+                          {hasNextTarget && (
+                            <g transform="translate(0, 16)">
+                              <rect
+                                x={-35}
+                                y={-7}
+                                width={70}
+                                height={14}
+                                rx={4}
+                                fill="#0b2226"
+                                stroke="#38d9b9"
+                                strokeWidth={1}
+                              />
+                              <text
+                                x={0}
+                                y={3}
+                                textAnchor="middle"
+                                className="text-[8px] font-mono font-bold fill-teal-300 select-none"
+                              >
+                                NEXT TARGET
+                              </text>
+                            </g>
+                          )}
+
+                          {/* Combined Waypoint Badge on SVG */}
+                          {activeStop.combinedCount && activeStop.combinedCount > 1 && (
+                            <g transform={`translate(0, ${hasNextTarget ? 32 : 16})`}>
+                              <rect
+                                x={-42}
+                                y={-7}
+                                width={84}
+                                height={14}
+                                rx={4}
+                                fill="#1e1b4b"
+                                stroke="#818cf8"
+                                strokeWidth={1}
+                              />
+                              <text
+                                x={0}
+                                y={3}
+                                textAnchor="middle"
+                                className="text-[8px] font-mono font-bold fill-indigo-200 select-none"
+                              >
+                                {activeStop.combinedCount}× COMBINED
+                              </text>
+                            </g>
+                          )}
+                        </g>
+                      )}
+                    </g>
+                  );
+                })}
             </g>
           </svg>
 
           {/* Canvas Controls bottom bar */}
           <div className="absolute bottom-4 left-4 right-4 z-20 flex items-center justify-between text-xs font-mono text-slate-400 pointer-events-none">
-            <div className="flex items-center gap-2 pointer-events-auto bg-[#0a1222]/90 border border-[#1e2e48] rounded-xl px-2.5 py-1">
+            <div className="flex items-center gap-1.5 pointer-events-auto bg-[#0a1222]/90 border border-[#1e2e48] rounded-xl px-2.5 py-1">
               <button
                 onClick={() => setZoom((z) => Math.max(0.4, z - 0.2))}
                 className="p-1 hover:text-white cursor-pointer"
@@ -1154,14 +1720,50 @@ export const NavMap: React.FC<NavMapProps> = ({
               <button
                 onClick={handleReset}
                 className="p-1 hover:text-white cursor-pointer"
-                title="Reset View"
+                title="Reset 3D Angle, Pan & Zoom"
               >
                 <RotateCcw className="w-4 h-4" />
+              </button>
+              <span className="w-px h-4 bg-[#1e2e48] mx-0.5" />
+              <button
+                type="button"
+                onClick={() => {
+                  if (pitch > 0.05) {
+                    setPitch(0);
+                    setYaw(0);
+                  } else {
+                    setPitch(DEFAULT_PITCH);
+                  }
+                }}
+                className={`px-2 py-0.5 rounded text-[10px] font-bold transition-colors cursor-pointer ${
+                  pitch > 0.05
+                    ? 'bg-teal-500/20 text-teal-300 border border-teal-500/40'
+                    : 'text-slate-300 hover:text-white border border-transparent'
+                }`}
+                title="Toggle 3D Orbital Perspective vs Flat 2D Top-Down"
+              >
+                {pitch > 0.05 ? '3D' : '2D'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setDragMode((m) => (m === 'rotate' ? 'pan' : 'rotate'))}
+                className={`px-2 py-0.5 rounded text-[10px] font-bold transition-colors cursor-pointer ${
+                  dragMode === 'rotate'
+                    ? 'bg-purple-500/20 text-purple-300 border border-purple-500/40'
+                    : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                }`}
+                title="Switch Left-Drag between 3D Rotate and Pan (Right-drag always pans)"
+              >
+                {dragMode === 'rotate' ? 'ROTATE' : 'PAN'}
               </button>
             </div>
 
             <div className="hidden sm:block text-[11px] bg-[#0a1222]/90 border border-[#1e2e48] rounded-xl px-3 py-1">
-              <span>drag: rotate scroll · zoom 2×click · reset</span>
+              <span>
+                {dragMode === 'rotate'
+                  ? 'drag: 3D rotate · right-drag: pan · scroll: zoom · 2×click'
+                  : 'drag: pan · Shift+drag: pan · scroll: zoom · 2×click'}
+              </span>
             </div>
 
             {/* Legend */}
@@ -1178,7 +1780,256 @@ export const NavMap: React.FC<NavMapProps> = ({
           </div>
         </div>
 
-      {/* 2. Expansive Relocated Waypoint Manifest & Route Dispatch Deck (Full Width Below Starmap) */}
+      {/* 2. Accepted Contracts SCU Crate Breakdown & sc-cargo.space Grid-Fit Telemetry */}
+      <div className="w-full bg-[#080e1b] border border-[#1b2b45] rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-xl">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-[#182740]">
+          <div className="space-y-1">
+            <div className="text-xs font-mono font-bold text-teal-400 uppercase tracking-wider flex items-center gap-2 flex-wrap">
+              <Layers className="w-4 h-4 text-teal-400 shrink-0" />
+              <span>ACCEPTED CONTRACTS SCU CRATE BREAKDOWN &amp; GRID FIT</span>
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-300 border border-teal-500/30 tabular-nums">
+                {cargoFitTelemetry.totalCratesCount} CRATES · {cargoFitTelemetry.totalScopedSCU} SCU
+                {cargoFitTelemetry.totalDeliveredSCU > 0
+                  ? ` (${cargoFitTelemetry.totalDeliveredSCU} SCU DELIVERED)`
+                  : ''}
+              </span>
+            </div>
+            <div className="text-[11px] font-mono text-slate-400 flex items-center gap-1.5 flex-wrap">
+              <span>
+                {crateScope === 'accepted'
+                  ? `Pending pickup across ${cargoFitTelemetry.scopedContractCount} contract${cargoFitTelemetry.scopedContractCount === 1 ? '' : 's'}`
+                  : `Loaded in hold across ${cargoFitTelemetry.scopedContractCount} contract${cargoFitTelemetry.scopedContractCount === 1 ? '' : 's'}`}{' '}
+                against <strong className="text-slate-200">{activeShip.name}</strong>
+                {activeShip.isConcept && (
+                  <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                    CONCEPT
+                  </span>
+                )}{' '}
+                ({cargoFitTelemetry.haulableSCU} SCU haulable
+                {cargoFitTelemetry.manualOnlySCU > 0 ? ` · +${cargoFitTelemetry.manualOnlySCU} elev. manual-only` : ''}
+                {cargoFitTelemetry.vaultSCU > 0 ? ` · +${cargoFitTelemetry.vaultSCU} vault excluded` : ''}) per
+              </span>
+              <a
+                href="https://sc-cargo.space/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-teal-300 hover:text-teal-200 underline inline-flex items-center gap-1 font-bold"
+              >
+                <span>sc-cargo.space</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+          </div>
+
+          {/* Active Ship Selector + Contract Scope Switcher */}
+          <div className="flex items-center gap-2 flex-wrap">
+            {onSelectShipId && (
+              <div className="relative" data-nav-ship-dropdown="true">
+                <button
+                  type="button"
+                  onClick={() => setIsShipPickerOpen((v) => !v)}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#070d17] hover:bg-[#0e192b] border border-[#1d2d48] hover:border-teal-400 text-xs font-mono text-slate-200 flex items-center gap-2 cursor-pointer transition-colors"
+                  title="Change active ship to check sc-cargo.space cargo grid limits"
+                >
+                  <Rocket className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+                  <span className="font-bold text-white truncate max-w-[170px]">{activeShip.name}</span>
+                  {activeShip.isConcept && (
+                    <span className="text-[9px] font-bold uppercase tracking-wider px-1 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 shrink-0">
+                      CONCEPT
+                    </span>
+                  )}
+                  <span className="text-teal-300 font-bold text-[11px]">
+                    ({cargoFitTelemetry.haulableSCU} SCU)
+                  </span>
+                </button>
+
+                {isShipPickerOpen && (
+                  <div className="absolute right-0 top-full mt-1 w-72 max-h-64 overflow-y-auto bg-[#070d18] border border-teal-500/40 rounded-xl shadow-2xl z-50 divide-y divide-[#17253b]">
+                    <div className="p-2 sticky top-0 bg-[#070d18] border-b border-[#17253b] z-10">
+                      <div className="relative">
+                        <input
+                          type="text"
+                          autoFocus
+                          value={shipSearch}
+                          onChange={(e) => setShipSearch(e.target.value)}
+                          placeholder="Switch ship (Ironclad, C2, Raft)..."
+                          className="w-full bg-[#0a1220] border border-[#1e304f] focus:border-teal-400 rounded-lg pl-7 pr-2.5 py-1 text-xs text-white font-mono focus:outline-none"
+                        />
+                        <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2 top-1.5 pointer-events-none" />
+                      </div>
+                    </div>
+                    <div className="divide-y divide-[#132035]">
+                      {filteredFleet.map((ship) => {
+                        const sHaul = getShipHaulingCapacity(ship, false);
+                        return (
+                          <button
+                            key={ship.id}
+                            type="button"
+                            onClick={() => {
+                              onSelectShipId(ship.id);
+                              setIsShipPickerOpen(false);
+                              setShipSearch('');
+                            }}
+                            className={`w-full text-left px-3 py-2 text-xs font-mono flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                              ship.id === activeShip.id
+                                ? 'bg-teal-500/20 text-teal-300 font-bold'
+                                : 'text-slate-200 hover:bg-[#122036]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="truncate font-bold text-white">{ship.name}</span>
+                              {ship.isConcept && (
+                                <span className="text-[9px] font-bold uppercase tracking-wider px-1 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 shrink-0">
+                                  CONCEPT
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-teal-400 font-bold shrink-0 text-[11px]">{sHaul} SCU</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="bg-[#070d17] p-1 rounded-lg border border-[#1a2c47] flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setCrateScope('accepted')}
+                className={`px-2.5 py-1 rounded text-[11px] font-mono font-bold transition-all cursor-pointer ${
+                  crateScope === 'accepted'
+                    ? 'bg-teal-500/20 text-teal-300 border border-teal-500/40 shadow-[0_0_8px_rgba(56,217,185,0.2)]'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                TO BE COLLECTED ({cargoFitTelemetry.totalToCollectSCU} SCU)
+              </button>
+              <button
+                type="button"
+                onClick={() => setCrateScope('ship')}
+                className={`px-2.5 py-1 rounded text-[11px] font-mono font-bold transition-all cursor-pointer ${
+                  crateScope === 'ship'
+                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-[0_0_8px_rgba(245,158,11,0.2)]'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                ON SHIP ({cargoFitTelemetry.totalOnShipSCU} SCU)
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* 7-Tile Crate Breakdown Grid (32, 24, 16, 8, 4, 2, 1 SCU) matching Ship View */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+          {SCU_SIZES.map((boxSize) => {
+            const count = cargoFitTelemetry.crateBreakdown[boxSize] || 0;
+            const totalVol = count * boxSize;
+            const maxOnShip = cargoFitTelemetry.shipMaxSizeCounts[boxSize] || 0;
+            const offGridCount = cargoFitTelemetry.offGridBySize[boxSize]?.count || 0;
+            const overGridLimit = count > maxOnShip || offGridCount > 0;
+
+            return (
+              <div
+                key={boxSize}
+                className={`rounded-lg p-2.5 border font-mono transition-all text-center ${
+                  overGridLimit
+                    ? 'bg-red-950/40 border-red-500/60 text-red-200 shadow-[0_0_12px_rgba(239,68,68,0.15)]'
+                    : count > 0
+                    ? 'bg-[#0d1728] border-teal-500/40 text-teal-200'
+                    : maxOnShip === 0
+                    ? 'bg-[#060a12] border-[#111c2d] text-slate-600 opacity-55'
+                    : 'bg-[#070c16] border-[#142338] text-slate-500 opacity-75'
+                }`}
+              >
+                <div className="text-[10px] uppercase font-bold tracking-wider">
+                  {boxSize} SCU CRATE
+                </div>
+                <div className="text-xl font-bold font-mono text-white tabular-nums my-0.5">
+                  ×{count}
+                </div>
+                <div
+                  className={`text-[10px] ${
+                    overGridLimit ? 'text-red-300 font-bold' : 'text-teal-400/80'
+                  }`}
+                >
+                  {totalVol} SCU · Max {maxOnShip}
+                </div>
+                {offGridCount > 0 && (
+                  <div className="mt-1 text-[10px] font-bold text-red-300 bg-red-500/20 border border-red-500/40 rounded px-1.5 py-0.5 tabular-nums">
+                    {offGridCount} off-grid
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Off-Grid Warning Banner per sc-cargo.space grid geometry */}
+        {cargoFitTelemetry.hasFitWarning && (
+          <div className="p-3.5 rounded-xl bg-red-950/35 border border-red-500/50 space-y-2.5 text-xs font-mono">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-start sm:items-center gap-2 text-red-300 font-bold">
+                <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5 sm:mt-0" />
+                <span>
+                  GRID FIT WARNING · NOT ALL CRATE SIZES FIT {activeShip.name.toUpperCase()}&apos;S CARGO GRID (SOURCE:{' '}
+                  <a
+                    href="https://sc-cargo.space/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline hover:text-white"
+                  >
+                    sc-cargo.space
+                  </a>
+                  )
+                </span>
+              </div>
+
+              {cargoFitTelemetry.unassignedCount > 0 && (
+                <span className="px-2.5 py-0.5 rounded bg-red-500/20 border border-red-500/50 text-red-200 font-bold text-[11px] tabular-nums self-start sm:self-auto shrink-0">
+                  {cargoFitTelemetry.unassignedCount} CRATE
+                  {cargoFitTelemetry.unassignedCount === 1 ? '' : 'S'} ({cargoFitTelemetry.totalOffGridSCU} SCU) OFF-GRID
+                </span>
+              )}
+            </div>
+
+            {cargoFitTelemetry.offGridEntries.length > 0 ? (
+              <div className="space-y-1.5">
+                <div className="text-[11px] text-red-200/90">
+                  Containers going off-grid after 3D grid packing ({activeShip.gridConfig}):
+                </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  {cargoFitTelemetry.offGridEntries.map(({ size, count, scu, reasons }) => (
+                    <div
+                      key={size}
+                      title={reasons.join(' | ')}
+                      className="px-2.5 py-1 rounded-lg bg-[#1a0b10] border border-red-500/50 text-red-200 flex items-center gap-2 text-[11px] tabular-nums"
+                    >
+                      <span className="font-black text-red-300">
+                        {count} pcs × {size} SCU
+                      </span>
+                      <span className="text-red-400/90">({scu} SCU off-grid)</span>
+                      {reasons[0] && (
+                        <span className="text-[10px] text-amber-300/90 border-l border-red-500/30 pl-2">
+                          {reasons[0]}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="text-[11px] text-amber-300">
+                Total volume ({cargoFitTelemetry.totalScopedSCU} SCU) exceeds {activeShip.name} haulable limit ({cargoFitTelemetry.haulableSCU} SCU) by{' '}
+                <strong>{cargoFitTelemetry.totalScopedSCU - cargoFitTelemetry.haulableSCU} SCU</strong>.
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* 3. Expansive Relocated Waypoint Manifest & Route Dispatch Deck (Full Width Below Starmap) */}
       <div className="w-full bg-[#080e1b] border border-[#1b2b45] rounded-2xl p-5 space-y-4 shadow-xl">
         {/* Manifest Header Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#182740]">
@@ -1313,15 +2164,21 @@ export const NavMap: React.FC<NavMapProps> = ({
                             {wp.location}
                           </h4>
                           <div className="flex items-center gap-1.5 flex-wrap mt-1">
-                            <span
-                              className={`text-[9px] px-2 py-0.5 rounded font-mono font-bold uppercase tracking-wider ${
-                                getCargoElevatorType(wp.location) === 'external'
-                                  ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-800/60'
-                                  : 'bg-amber-950/80 text-amber-300 border border-amber-800/60'
-                              }`}
-                            >
-                              {getCargoElevatorType(wp.location) === 'external' ? 'EXT ELEVATOR' : 'HANGAR ONLY'}
-                            </span>
+                            {(() => {
+                              const wpElType = getCargoElevatorType(wp.location);
+                              return (
+                                <span
+                                  title={getCargoElevatorTooltip(wpElType)}
+                                  className={`text-[9px] px-2 py-0.5 rounded font-mono font-bold uppercase tracking-wider whitespace-nowrap ${
+                                    wpElType === 'external'
+                                      ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-800/60'
+                                      : 'bg-amber-950/80 text-amber-300 border border-amber-800/60'
+                                  }`}
+                                >
+                                  {getCargoElevatorLabel(wpElType, 'compact')}
+                                </span>
+                              );
+                            })()}
                             {isCombined && (
                               <span className="text-[9px] px-2 py-0.5 rounded font-mono font-bold bg-indigo-950/90 text-indigo-300 border border-indigo-700/80 flex items-center gap-1">
                                 <Layers className="w-3 h-3 text-indigo-400" />
@@ -1357,34 +2214,183 @@ export const NavMap: React.FC<NavMapProps> = ({
                       <span className="font-bold text-teal-300">{wp.scu} SCU</span>
                     </div>
 
-                    {/* Merged Manifest (when multiple contracts share location) */}
-                    {wp.subStops && wp.subStops.length > 1 && (
+                    {/* Station Container Size Breakdown (Aggregated Across All Contracts Here) */}
+                    {(() => {
+                      const sizeEntries = getSortedSizeCountEntries(wp.containerCounts || {});
+                      if (sizeEntries.length === 0) return null;
+                      return (
+                        <div className="p-2.5 rounded-lg bg-[#050b16] border border-[#162742] space-y-1.5">
+                          <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-slate-400 font-bold">
+                            <span className="flex items-center gap-1">
+                              <Box className="w-3 h-3 text-teal-400" />
+                              <span>Station Containers ({isLoad ? 'Load' : 'Unload'})</span>
+                            </span>
+                            <span className="text-slate-500">
+                              {sizeEntries.reduce((sum, e) => sum + e.count, 0)} pcs total
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {sizeEntries.map(({ size, count }) => (
+                              <span
+                                key={size}
+                                className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded tabular-nums border ${
+                                  isLoad
+                                    ? 'bg-teal-950/70 text-teal-200 border-teal-600/40'
+                                    : 'bg-purple-950/70 text-purple-200 border-purple-600/40'
+                                }`}
+                              >
+                                {count} pcs size {size} SCU
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {/* Partial Delivery Header Summary Bar (when multi-pickup delivery has partial progress) */}
+                    {!isLoad && (wp.deliveredScu || 0) > 0 && !isDone && (
+                      <div className="px-2.5 py-1.5 rounded-lg bg-amber-950/35 border border-amber-500/40 flex items-center justify-between gap-2 text-[10px] font-mono">
+                        <span className="text-amber-300 font-bold uppercase tracking-wider">
+                          Partial Delivery: {wp.deliveredScu}/{wp.scu} SCU
+                        </span>
+                        {(wp.toCollectScu || 0) > 0 && (
+                          <span className="text-amber-200/90 font-semibold">
+                            {wp.toCollectScu} SCU to collect
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Merged Manifest (when multiple contracts share location or multi-pickup delivery tracking is active) */}
+                    {wp.subStops && (wp.subStops.length > 1 || (!isLoad && wp.hasMultiPickupSingleDelivery)) && (
                       <div className="pt-2 pb-1 border-t border-[#16273f]/60 space-y-1.5">
                         <div className="text-[10px] uppercase tracking-wider text-slate-400 font-bold flex items-center justify-between">
-                          <span>Merged Manifest ({wp.subStops.length} Contracts):</span>
-                          <span className="text-teal-400 font-bold">{wp.scu} Total SCU</span>
+                          <span>
+                            {wp.subStops.length > 1
+                              ? `Merged Manifest (${wp.subStops.length} Contracts):`
+                              : 'Delivery Manifest (Multi-Pickup):'}
+                          </span>
+                          <span className="text-teal-400 font-bold">
+                            {!isLoad && (wp.deliveredScu || 0) > 0
+                              ? `${wp.deliveredScu}/${wp.scu} SCU Delivered`
+                              : `${wp.scu} Total SCU`}
+                          </span>
                         </div>
-                        <div className="space-y-1 max-h-28 overflow-y-auto pr-0.5">
-                          {wp.subStops.map((sub, i) => (
-                            <div
-                              key={i}
-                              className="flex items-center justify-between text-[11px] font-mono text-slate-300 bg-[#070e1a] px-2.5 py-1 rounded border border-[#15253e]"
-                            >
-                              <span className="truncate max-w-[200px] text-slate-300 font-medium">
-                                {sub.contractName}
-                              </span>
-                              <span className="text-teal-300 font-bold ml-2 shrink-0">
-                                {sub.scu} SCU {sub.completed ? '✓' : ''}
-                              </span>
-                            </div>
-                          ))}
+                        <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
+                          {wp.subStops.map((sub, i) => {
+                            const subSizes = getSortedSizeCountEntries(sub.containerCounts || {});
+                            const subDelivered = sub.deliveredScu || 0;
+                            const subPending = Math.max(0, sub.scu - subDelivered);
+                            const subToCollect = sub.toCollectScu || 0;
+                            const subReady = sub.readyToDeliverScu || 0;
+                            const subState = sub.deliveryState || (sub.completed ? 'full' : subDelivered > 0 ? 'partial' : 'none');
+                            const subDeliveredSizes = getSortedSizeCountEntries(sub.deliveredSizeCounts || {});
+                            const subPendingSizes = getSortedSizeCountEntries(sub.pendingSizeCounts || {});
+
+                            return (
+                              <div
+                                key={i}
+                                className={`text-[11px] font-mono px-2.5 py-2 rounded border space-y-1.5 ${
+                                  subState === 'full'
+                                    ? 'bg-emerald-950/20 border-emerald-700/50 text-slate-200'
+                                    : subState === 'partial'
+                                    ? 'bg-amber-950/20 border-amber-600/50 text-slate-200'
+                                    : 'bg-[#070e1a] border-[#15253e] text-slate-300'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="truncate max-w-[170px] text-slate-200 font-medium">
+                                    {sub.contractName}
+                                  </span>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    {!isLoad && subState === 'full' && (
+                                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950/80 text-emerald-300 border border-emerald-600/50 font-bold uppercase tracking-wider">
+                                        Fully Delivered
+                                      </span>
+                                    )}
+                                    {!isLoad && subState === 'partial' && (
+                                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-950/80 text-amber-300 border border-amber-600/50 font-bold uppercase tracking-wider">
+                                        Partially Delivered
+                                      </span>
+                                    )}
+                                    <span className="text-teal-300 font-bold">
+                                      {sub.scu} SCU {sub.completed ? '✓' : ''}
+                                    </span>
+                                  </div>
+                                </div>
+
+                                {!isLoad && (subState !== 'none' || sub.hasMultiplePickupsOneDelivery) && (
+                                  <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
+                                    <span className={subState === 'full' ? 'text-emerald-300 font-semibold' : subState === 'partial' ? 'text-amber-300 font-semibold' : 'text-slate-400'}>
+                                      Delivered: {subDelivered}/{sub.scu} SCU
+                                    </span>
+                                    {subToCollect > 0 ? (
+                                      <span className="text-amber-300/90 font-semibold">
+                                        {subToCollect} SCU needed to collect
+                                      </span>
+                                    ) : subPending > 0 && subReady > 0 ? (
+                                      <span className="text-teal-300 font-semibold">
+                                        {subReady} SCU in hold ready
+                                      </span>
+                                    ) : subState === 'full' ? (
+                                      <span className="text-emerald-400 font-semibold">All SCU collected</span>
+                                    ) : null}
+                                  </div>
+                                )}
+
+                                {subState === 'partial' ? (
+                                  <div className="space-y-1 pt-0.5">
+                                    {subDeliveredSizes.length > 0 && (
+                                      <div className="flex items-center gap-1 flex-wrap">
+                                        <span className="text-[9px] uppercase text-emerald-400 font-bold">Delivered:</span>
+                                        {subDeliveredSizes.map(({ size, count }) => (
+                                          <span
+                                            key={`del-${size}`}
+                                            className="text-[9px] px-1.5 py-0.2 rounded bg-emerald-950/60 text-emerald-200 border border-emerald-700/50 tabular-nums"
+                                          >
+                                            {count} pcs × {size} SCU
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
+                                    {subPendingSizes.length > 0 && (
+                                      <div className="flex items-center gap-1 flex-wrap">
+                                        <span className="text-[9px] uppercase text-amber-400 font-bold">Pending ({subPending} SCU):</span>
+                                        {subPendingSizes.map(({ size, count }) => (
+                                          <span
+                                            key={`pen-${size}`}
+                                            className="text-[9px] px-1.5 py-0.2 rounded bg-amber-950/60 text-amber-200 border border-amber-700/50 tabular-nums"
+                                          >
+                                            {count} pcs × {size} SCU
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : (
+                                  subSizes.length > 0 && (
+                                    <div className="flex items-center gap-1 flex-wrap">
+                                      {subSizes.map(({ size, count }) => (
+                                        <span
+                                          key={size}
+                                          className="text-[9px] px-1.5 py-0.2 rounded bg-[#0c1628] text-slate-300 border border-[#1d3254] tabular-nums"
+                                        >
+                                          {count} pcs × {size} SCU
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )
+                                )}
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
                     )}
                   </div>
 
                   {/* Card Action Footer */}
-                  <div className="flex items-center justify-between pt-2 border-t border-[#182a44] mt-auto">
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#182a44] mt-auto flex-wrap">
                     {isNext ? (
                       <span className="text-[10px] uppercase tracking-wider font-bold text-teal-300 flex items-center gap-1.5">
                         <Sparkles className="w-3.5 h-3.5 text-teal-400 animate-spin" />
@@ -1395,41 +2401,69 @@ export const NavMap: React.FC<NavMapProps> = ({
                         <Check className="w-3.5 h-3.5" />
                         <span>COMPLETED</span>
                       </span>
+                    ) : !isLoad && (wp.deliveredScu || 0) > 0 ? (
+                      <span className="text-[10px] uppercase tracking-wider text-amber-300 font-bold">
+                        PARTIALLY DELIVERED
+                      </span>
                     ) : (
                       <span className="text-[10px] uppercase tracking-wider text-slate-500">
                         UPCOMING LEG
                       </span>
                     )}
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (isCombined && onToggleLocationByName) {
-                          onToggleLocationByName(wp.location, isLoad ? 'pickup' : 'destination', !isDone);
-                        } else if (wp.stopId && onToggleLocationStop) {
-                          onToggleLocationStop(wp.contractId, wp.stopId);
-                        } else if (onToggleLocationByName) {
-                          onToggleLocationByName(wp.location, isLoad ? 'pickup' : 'destination', !isDone);
-                        }
-                      }}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold font-mono transition-all cursor-pointer shadow-sm ${
-                        isDone
-                          ? 'bg-[#142338] hover:bg-[#1c304d] text-slate-300 hover:text-white border border-slate-700'
-                          : 'bg-teal-500/20 hover:bg-teal-500/30 text-teal-300 border border-teal-500/50 hover:border-teal-400 shadow-[0_0_12px_rgba(56,217,185,0.2)]'
-                      }`}
-                    >
-                      {isDone
-                        ? isCombined
-                          ? 'Mark Pending (Undo)'
-                          : 'Mark Pending'
-                        : isCombined
-                        ? isLoad
-                          ? `Collect All (${wp.combinedCount})`
-                          : `Deliver All (${wp.combinedCount})`
-                        : isLoad
-                        ? 'Mark Collected'
-                        : 'Mark Delivered'}
-                    </button>
+                    <div className="flex items-center gap-2 flex-wrap ml-auto">
+                      {!isLoad && !isDone && wp.hasMultiPickupSingleDelivery && onPartialDeliverLocation && (
+                        <button
+                          type="button"
+                          disabled={(wp.readyToDeliverScu || 0) <= 0}
+                          onClick={() => onPartialDeliverLocation(wp.location)}
+                          title={
+                            (wp.readyToDeliverScu || 0) > 0
+                              ? `Deliver ${wp.readyToDeliverScu} SCU currently collected in hold`
+                              : 'Mark at least one pickup location as collected first'
+                          }
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-bold font-mono transition-all ${
+                            (wp.readyToDeliverScu || 0) > 0
+                              ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/60 hover:border-amber-400 cursor-pointer shadow-[0_0_12px_rgba(245,158,11,0.18)]'
+                              : 'bg-[#0b1322] text-slate-500 border border-[#1a2942] cursor-not-allowed opacity-60'
+                          }`}
+                        >
+                          {(wp.readyToDeliverScu || 0) > 0
+                            ? `Partial Deliver (${wp.readyToDeliverScu} SCU)`
+                            : 'Partial Deliver'}
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isCombined && onToggleLocationByName) {
+                            onToggleLocationByName(wp.location, isLoad ? 'pickup' : 'destination', !isDone);
+                          } else if (wp.stopId && onToggleLocationStop) {
+                            onToggleLocationStop(wp.contractId, wp.stopId);
+                          } else if (onToggleLocationByName) {
+                            onToggleLocationByName(wp.location, isLoad ? 'pickup' : 'destination', !isDone);
+                          }
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold font-mono transition-all cursor-pointer shadow-sm ${
+                          isDone
+                            ? 'bg-[#142338] hover:bg-[#1c304d] text-slate-300 hover:text-white border border-slate-700'
+                            : 'bg-teal-500/20 hover:bg-teal-500/30 text-teal-300 border border-teal-500/50 hover:border-teal-400 shadow-[0_0_12px_rgba(56,217,185,0.2)]'
+                        }`}
+                      >
+                        {isDone
+                          ? isCombined
+                            ? 'Mark Pending (Undo)'
+                            : 'Mark Pending'
+                          : isCombined
+                          ? isLoad
+                            ? `Collect All (${wp.combinedCount})`
+                            : `Deliver All (${wp.combinedCount})`
+                          : isLoad
+                          ? 'Mark Collected'
+                          : 'Mark Delivered'}
+                      </button>
+                    </div>
                   </div>
                 </div>
               );
@@ -1445,27 +2479,47 @@ export const NavMap: React.FC<NavMapProps> = ({
               <span className="text-amber-400 font-bold">Route Length: {totalRouteGm} GM</span>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
-              {truckContracts.map((c) => (
-                <div
-                  key={c.id}
-                  className="p-2.5 rounded-xl bg-[#091120] border border-[#16253c] flex items-center justify-between text-xs font-mono"
-                >
-                  <div className="min-w-0">
-                    <div className="text-white font-bold truncate">{c.name}</div>
-                    <div className="text-[10px] text-teal-400 mt-0.5">
-                      {c.payloads[0]?.qtySCU} SCU · {c.payout.toLocaleString()} aUEC
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onRemoveFromTruck(c.id)}
-                    className="p-1.5 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10 cursor-pointer ml-2 shrink-0 transition-colors"
-                    title="Remove from ship"
+              {truckContracts.map((c) => {
+                const cTotalSCU = c.payloads.reduce((sum, p) => sum + p.qtySCU, 0);
+                const cCounts = getSortedSizeCountEntries(
+                  c.containers && c.containers.length > 0
+                    ? getContainerCountsFromBoxes(c.containers)
+                    : getContainerSizeCounts(cTotalSCU, c.maxBox || 32)
+                );
+                return (
+                  <div
+                    key={c.id}
+                    className="p-2.5 rounded-xl bg-[#091120] border border-[#16253c] flex items-center justify-between gap-2 text-xs font-mono"
                   >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              ))}
+                    <div className="min-w-0 space-y-1">
+                      <div className="text-white font-bold truncate">{c.name}</div>
+                      <div className="text-[10px] text-teal-400">
+                        {cTotalSCU} SCU · {c.payout.toLocaleString()} aUEC
+                      </div>
+                      {cCounts.length > 0 && (
+                        <div className="flex items-center gap-1 flex-wrap">
+                          {cCounts.map(({ size, count }) => (
+                            <span
+                              key={size}
+                              className="text-[9px] px-1.5 py-0.2 rounded bg-[#0c182c] text-teal-200 border border-[#1b3052] tabular-nums"
+                            >
+                              {count} pcs × {size} SCU
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onRemoveFromTruck(c.id)}
+                      className="p-1.5 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10 cursor-pointer ml-2 shrink-0 transition-colors"
+                      title="Remove from ship"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}
@@ -1482,4 +2536,6 @@ export const NavMap: React.FC<NavMapProps> = ({
       />
     </div>
   );
-};
+});
+
+NavMap.displayName = 'NavMap';

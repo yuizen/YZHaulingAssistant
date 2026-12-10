@@ -1,8 +1,14 @@
 import React from 'react';
 import { HaulingContract, ContainerBox } from '../types';
-import { formatAuec } from '../utils/cargoMath';
-import { getCargoElevatorType } from '../data/commoditiesData';
-import { Rocket, Edit3, Trash2, CheckCircle2, RotateCcw, MapPin, Check, ArrowRight, Compass, Layers } from 'lucide-react';
+import {
+  formatAuec,
+  getContainerCountsFromBoxes,
+  getContainerSizeCounts,
+  getSortedSizeCountEntries,
+  getContractDeliverySummary,
+} from '../utils/cargoMath';
+import { getCargoElevatorType, getCargoElevatorLabel, getCargoElevatorTooltip } from '../data/commoditiesData';
+import { Rocket, Edit3, Trash2, CheckCircle2, RotateCcw, Check, Compass, Box } from 'lucide-react';
 
 interface ContractCardProps {
   contract: HaulingContract;
@@ -51,11 +57,15 @@ export const ContractCard: React.FC<ContractCardProps> = React.memo(({
     ? [{ id: 'legacy-destination', location: primaryPayload.destination, scu: totalSCU, completed: contract.status === 'completed', commodity: commodityName }]
     : [];
 
-  // Split calculations
-  const collectedSCU = pickups.filter((p) => p.completed).reduce((s, p) => s + p.scu, 0);
-  const deliveredSCU = destinations.filter((d) => d.completed).reduce((s, d) => s + d.scu, 0);
-  const toCollectSCU = Math.max(0, totalSCU - collectedSCU);
-  const inHoldSCU = Math.max(0, collectedSCU - deliveredSCU);
+  const summary = getContractDeliverySummary(contract);
+  const collectedSCU = summary.collectedSCU;
+  const deliveredSCU = summary.deliveredSCU;
+  const pendingDeliverySCU = summary.pendingDeliverySCU;
+  const toCollectSCU = summary.toCollectSCU;
+  const inHoldSCU = summary.inHoldSCU;
+  const deliveryState = summary.deliveryState;
+  const deliveredSizeEntries = getSortedSizeCountEntries(summary.deliveredSizeCounts);
+  const pendingSizeEntries = getSortedSizeCountEntries(summary.pendingSizeCounts);
 
   const allPickupsDone = pickups.length === 0 ? (collectedCount >= totalBoxes && totalBoxes > 0) : pickups.every((p) => p.completed);
   const allDestsDone = destinations.length > 0 && destinations.every((d) => d.completed);
@@ -64,6 +74,12 @@ export const ContractCard: React.FC<ContractCardProps> = React.memo(({
   const currentOps = collectedSCU + deliveredSCU;
   const rawProgress = totalOps > 0 ? Math.floor((currentOps / totalOps) * 100) : 0;
   const progressPercent = isDone ? 100 : Math.min(99, rawProgress);
+
+  const contractSizeCounts = getSortedSizeCountEntries(
+    contract.containers && contract.containers.length > 0
+      ? getContainerCountsFromBoxes(contract.containers)
+      : getContainerSizeCounts(totalSCU, contract.maxBox || 32)
+  );
 
   return (
     <div className="bg-[#09101d] border border-[#16253c] hover:border-[#1e3455] rounded-2xl p-5 md:p-6 transition-all duration-200 shadow-lg space-y-5">
@@ -78,7 +94,7 @@ export const ContractCard: React.FC<ContractCardProps> = React.memo(({
               className={`text-[10px] font-mono px-2 py-0.5 rounded font-bold uppercase tracking-wider ${
                 isDone
                   ? 'bg-emerald-950/70 text-emerald-300 border border-emerald-800/50'
-                  : contract.status === 'in_transit' || inHoldSCU > 0
+                  : contract.status === 'in_transit' || inHoldSCU > 0 || deliveredSCU > 0
                   ? 'bg-teal-950/70 text-teal-300 border border-teal-800/50'
                   : 'bg-slate-900 text-slate-400 border border-slate-700/60'
               }`}
@@ -87,10 +103,21 @@ export const ContractCard: React.FC<ContractCardProps> = React.memo(({
                 ? 'COMPLETED'
                 : isDone
                 ? 'READY TO COMPLETE'
-                : inHoldSCU > 0
+                : inHoldSCU > 0 || deliveredSCU > 0
                 ? 'IN TRANSIT'
                 : 'READY'}
             </span>
+            {deliveryState !== 'none' && (
+              <span
+                className={`text-[10px] font-mono px-2 py-0.5 rounded font-bold uppercase tracking-wider ${
+                  deliveryState === 'full'
+                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/50'
+                    : 'bg-amber-500/20 text-amber-300 border border-amber-500/50'
+                }`}
+              >
+                {deliveryState === 'full' ? 'FULLY DELIVERED' : 'PARTIALLY DELIVERED'}
+              </span>
+            )}
           </div>
 
           {/* Clean Unboxed Metadata */}
@@ -103,6 +130,24 @@ export const ContractCard: React.FC<ContractCardProps> = React.memo(({
             <span aria-hidden="true" className="text-slate-600">·</span>
             <span className="text-slate-300 font-medium">{contract.system || 'Pyro'}</span>
           </div>
+
+          {/* All SCU Container Size Breakdown Pills */}
+          {contractSizeCounts.length > 0 && (
+            <div className="flex items-center gap-1.5 flex-wrap pt-1">
+              <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 flex items-center gap-1 mr-0.5">
+                <Box className="w-3 h-3 text-teal-400/80" />
+                <span>Crates:</span>
+              </span>
+              {contractSizeCounts.map(({ size, count }) => (
+                <span
+                  key={size}
+                  className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-[#0c1627] text-teal-200 border border-[#1d3150] tabular-nums"
+                >
+                  {count} pcs × {size} SCU
+                </span>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Payout & Quiet Top-Right Utility Actions */}
@@ -195,15 +240,32 @@ export const ContractCard: React.FC<ContractCardProps> = React.memo(({
                   <div className="text-xs font-bold text-white leading-snug">
                     {p.location}
                   </div>
-                  <div className="flex items-center gap-1.5 mt-1 text-[10px] text-slate-400">
+                  <div className="flex items-center gap-1.5 mt-1 text-[10px] text-slate-400 flex-wrap">
                     <span
-                      className={`text-[9px] px-1.5 py-0.2 rounded font-bold uppercase ${
+                      title={getCargoElevatorTooltip(elevator)}
+                      className={`text-[9px] px-1.5 py-0.2 rounded font-bold uppercase whitespace-nowrap ${
                         elevator === 'external' ? 'bg-emerald-950/60 text-emerald-400 border border-emerald-800/40' : 'bg-amber-950/60 text-amber-400 border border-amber-800/40'
                       }`}
                     >
-                      {elevator === 'external' ? 'EXT ELEVATOR' : 'HANGAR ONLY'}
+                      {getCargoElevatorLabel(elevator, 'compact')}
                     </span>
                     <span>· {isDoneStop ? 'Loaded' : 'Pending'}</span>
+                  </div>
+                  <div className="flex items-center gap-1 flex-wrap mt-1.5">
+                    {getSortedSizeCountEntries(
+                      getContainerSizeCounts(
+                        p.scu,
+                        contract.maxBox || 32,
+                        pickups.length === 1 ? contract.containers : undefined
+                      )
+                    ).map(({ size, count }) => (
+                      <span
+                        key={size}
+                        className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded bg-teal-950/70 text-teal-300 border border-teal-800/50"
+                      >
+                        {count}× {size} SCU
+                      </span>
+                    ))}
                   </div>
                 </div>
               </button>
@@ -213,6 +275,9 @@ export const ContractCard: React.FC<ContractCardProps> = React.memo(({
           {/* Destinations Sequence */}
           {destinations.map((d, dIdx) => {
             const isDoneStop = d.completed;
+            const destDelivered = d.completed ? d.scu : Math.min(d.scu, d.deliveredScu || 0);
+            const destPending = Math.max(0, d.scu - destDelivered);
+            const isPartialStop = !isDoneStop && destDelivered > 0;
             const elevator = getCargoElevatorType(d.location);
             return (
               <button
@@ -222,6 +287,8 @@ export const ContractCard: React.FC<ContractCardProps> = React.memo(({
                 className={`p-3 rounded-xl border text-left font-mono transition-all cursor-pointer flex flex-col justify-between gap-2.5 ${
                   isDoneStop
                     ? 'bg-[#1c142e] border-purple-500/60 text-purple-200 shadow-sm'
+                    : isPartialStop
+                    ? 'bg-[#1b150b] border-amber-500/60 text-amber-200 shadow-sm'
                     : 'bg-[#070d18] border-[#16253c] hover:border-purple-500/40 text-slate-300'
                 }`}
                 title="Click to toggle delivery completion"
@@ -232,16 +299,18 @@ export const ContractCard: React.FC<ContractCardProps> = React.memo(({
                       className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 ${
                         isDoneStop
                           ? 'bg-purple-400 text-[#090b14]'
+                          : isPartialStop
+                          ? 'bg-amber-400 text-[#090b14]'
                           : 'border border-purple-500/50 text-purple-300'
                       }`}
                     >
-                      {isDoneStop ? '✓' : '⤓'}
+                      {isDoneStop ? '✓' : isPartialStop ? '◐' : '⤓'}
                     </span>
-                    <span className="text-[10px] uppercase font-bold text-purple-400 tracking-wider">
+                    <span className={`text-[10px] uppercase font-bold tracking-wider ${isPartialStop ? 'text-amber-400' : 'text-purple-400'}`}>
                       DELIVERY {destinations.length > 1 ? `#${dIdx + 1}` : 'DESTINATION'}
                     </span>
                   </div>
-                  <span className={`text-xs font-bold font-mono ${isDoneStop ? 'text-purple-300' : 'text-purple-400'}`}>
+                  <span className={`text-xs font-bold font-mono ${isDoneStop ? 'text-purple-300' : isPartialStop ? 'text-amber-300' : 'text-purple-400'}`}>
                     {d.scu} SCU
                   </span>
                 </div>
@@ -250,21 +319,108 @@ export const ContractCard: React.FC<ContractCardProps> = React.memo(({
                   <div className="text-xs font-bold text-white leading-snug">
                     {d.location}
                   </div>
-                  <div className="flex items-center gap-1.5 mt-1 text-[10px] text-slate-400">
+                  <div className="flex items-center gap-1.5 mt-1 text-[10px] text-slate-400 flex-wrap">
                     <span
-                      className={`text-[9px] px-1.5 py-0.2 rounded font-bold uppercase ${
+                      title={getCargoElevatorTooltip(elevator)}
+                      className={`text-[9px] px-1.5 py-0.2 rounded font-bold uppercase whitespace-nowrap ${
                         elevator === 'external' ? 'bg-emerald-950/60 text-emerald-400 border border-emerald-800/40' : 'bg-amber-950/60 text-amber-400 border border-amber-800/40'
                       }`}
                     >
-                      {elevator === 'external' ? 'EXT ELEVATOR' : 'HANGAR ONLY'}
+                      {getCargoElevatorLabel(elevator, 'compact')}
                     </span>
-                    <span>· {isDoneStop ? 'Delivered' : inHoldSCU > 0 ? `${inHoldSCU} SCU in hold` : 'Awaiting cargo'}</span>
+                    <span>
+                      ·{' '}
+                      {isDoneStop
+                        ? 'Fully Delivered'
+                        : isPartialStop
+                        ? `Partially Delivered (${destDelivered}/${d.scu} SCU · ${destPending} pending)`
+                        : inHoldSCU > 0
+                        ? `${inHoldSCU} SCU in hold`
+                        : 'Awaiting cargo'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1 flex-wrap mt-1.5">
+                    {getSortedSizeCountEntries(
+                      getContainerSizeCounts(
+                        d.scu,
+                        contract.maxBox || 32,
+                        destinations.length === 1 ? contract.containers : undefined
+                      )
+                    ).map(({ size, count }) => (
+                      <span
+                        key={size}
+                        className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded bg-purple-950/70 text-purple-300 border border-purple-800/50"
+                      >
+                        {count}× {size} SCU
+                      </span>
+                    ))}
                   </div>
                 </div>
               </button>
             );
           })}
         </div>
+
+        {/* Delivery Status Breakdown Panel (Partially or Fully Delivered + SCU & Crate Sizes) */}
+        {deliveryState !== 'none' && (
+          <div
+            className={`p-3 rounded-xl border text-xs font-mono space-y-2 ${
+              deliveryState === 'full'
+                ? 'bg-emerald-950/20 border-emerald-700/50'
+                : 'bg-amber-950/20 border-amber-600/50'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span
+                className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded ${
+                  deliveryState === 'full'
+                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                    : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                }`}
+              >
+                {deliveryState === 'full' ? 'Fully Delivered' : 'Partially Delivered'}
+              </span>
+              <span className="text-[11px] font-bold text-slate-200 tabular-nums">
+                {deliveredSCU} / {totalSCU} SCU Delivered
+                {pendingDeliverySCU > 0 ? ` · ${pendingDeliverySCU} SCU Pending` : ''}
+              </span>
+            </div>
+
+            {deliveredSizeEntries.length > 0 && (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-[10px] font-bold uppercase text-emerald-400 mr-0.5">
+                  Delivered ({deliveredSCU} SCU):
+                </span>
+                {deliveredSizeEntries.map(({ size, count }) => (
+                  <span
+                    key={`card-del-${size}`}
+                    className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-950/70 text-emerald-200 border border-emerald-700/50 tabular-nums"
+                  >
+                    {count} pcs × {size} SCU
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {pendingDeliverySCU > 0 && (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-[10px] font-bold uppercase text-amber-400 mr-0.5">
+                  Pending ({pendingDeliverySCU} SCU
+                  {toCollectSCU > 0 ? ` · ${toCollectSCU} to collect` : ''}
+                  {inHoldSCU > 0 ? ` · ${inHoldSCU} in hold` : ''}):
+                </span>
+                {pendingSizeEntries.map(({ size, count }) => (
+                  <span
+                    key={`card-pen-${size}`}
+                    className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-950/70 text-amber-200 border border-amber-700/50 tabular-nums"
+                  >
+                    {count} pcs × {size} SCU
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Quiet Hairline Progress Bar */}
         <div className="w-full bg-[#060b14] h-1.5 rounded-full overflow-hidden border border-[#14233a]">
@@ -335,7 +491,12 @@ export const ContractCard: React.FC<ContractCardProps> = React.memo(({
           {isDone ? (
             <span className="text-emerald-400 font-semibold flex items-center gap-1.5">
               <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-              <span>All Shipments Delivered</span>
+              <span>Fully Delivered ({deliveredSCU} SCU)</span>
+            </span>
+          ) : deliveryState === 'partial' ? (
+            <span className="text-amber-300 font-medium">
+              Partially Delivered: {deliveredSCU} SCU delivered · {pendingDeliverySCU} SCU pending
+              {inHoldSCU > 0 ? ` (${inHoldSCU} SCU in hold)` : toCollectSCU > 0 ? ` (${toCollectSCU} SCU to collect)` : ''}
             </span>
           ) : inHoldSCU > 0 ? (
             <span className="text-purple-300 font-medium">

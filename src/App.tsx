@@ -1,18 +1,31 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, lazy, Suspense } from 'react';
 import { HaulingContract } from './types';
-import { calculateContainerBreakdown, toggleLocationStop, toggleLocationAcrossContracts } from './utils/cargoMath';
+import {
+  calculateContainerBreakdown,
+  toggleLocationStop,
+  toggleLocationAcrossContracts,
+  applyPartialDeliveryAtLocation,
+} from './utils/cargoMath';
 import { Sidebar, AppTab } from './components/Sidebar';
 import { HaulingView } from './components/HaulingView';
-import { NavMap } from './components/NavMap';
-import { ShipView } from './components/ShipView';
-import { GuideView } from './components/GuideView';
-import { ChangelogsView } from './components/ChangelogsView';
-import { NewContractModal } from './components/NewContractModal';
-import { FeedbackModal } from './components/FeedbackModal';
-import { SelectLocationModal } from './components/SelectLocationModal';
 import { getStoredNavTimerElapsedSec, getStoredNavTimerStartIso, resetStoredNavTimer } from './components/RouteMissionTimer';
 
 import { SHIPS_PRESETS } from './data/shipsData';
+
+// Lazy-loaded heavy tabs & modals to keep initial bundle and RAM usage minimal
+const NavMap = lazy(() => import('./components/NavMap').then((m) => ({ default: m.NavMap })));
+const ShipView = lazy(() => import('./components/ShipView').then((m) => ({ default: m.ShipView })));
+const GuideView = lazy(() => import('./components/GuideView').then((m) => ({ default: m.GuideView })));
+const ChangelogsView = lazy(() => import('./components/ChangelogsView').then((m) => ({ default: m.ChangelogsView })));
+const NewContractModal = lazy(() => import('./components/NewContractModal').then((m) => ({ default: m.NewContractModal })));
+const FeedbackModal = lazy(() => import('./components/FeedbackModal').then((m) => ({ default: m.FeedbackModal })));
+const SelectLocationModal = lazy(() => import('./components/SelectLocationModal').then((m) => ({ default: m.SelectLocationModal })));
+
+const TabFallback = () => (
+  <div className="p-8 text-center font-mono text-xs text-slate-400 tracking-wider">
+    LOADING MODULE...
+  </div>
+);
 
 const STORAGE_KEY = 'helm_sc_cargo_contracts_v3';
 const SELECTED_SHIP_KEY = 'yx_selected_ship_id';
@@ -88,16 +101,32 @@ export default function App() {
     }
   });
 
-  const selectedShip = SHIPS_PRESETS.find((s) => s.id === selectedShipId) || SHIPS_PRESETS[0];
+  const selectedShip = useMemo(() => {
+    const preset = SHIPS_PRESETS.find((s) => s.id === selectedShipId);
+    if (preset) return preset;
+    try {
+      const savedCustom = localStorage.getItem('yx_custom_ships_v1');
+      if (savedCustom) {
+        const parsed = JSON.parse(savedCustom);
+        if (Array.isArray(parsed)) {
+          const customMatch = parsed.find((s) => s && s.id === selectedShipId);
+          if (customMatch) return customMatch;
+        }
+      }
+    } catch {
+      // Ignore parse failure and fall back to preset
+    }
+    return SHIPS_PRESETS.find((s) => s.id === 'ironclad') || SHIPS_PRESETS[0];
+  }, [selectedShipId]);
 
-  const handleSelectShipId = (id: string) => {
+  const handleSelectShipId = useCallback((id: string) => {
     setSelectedShipId(id);
     try {
       localStorage.setItem(SELECTED_SHIP_KEY, id);
     } catch (e) {
       console.warn('Failed to persist selected ship', e);
     }
-  };
+  }, []);
 
   // Player's Current Ship Location and Route Optimization Modal
   const [currentShipLocation, setCurrentShipLocation] = useState<string>('Starlight Service Station');
@@ -146,6 +175,11 @@ export default function App() {
     desiredCompleted?: boolean
   ) => {
     setContracts((prev) => toggleLocationAcrossContracts(prev, locationName, type, desiredCompleted));
+  }, []);
+
+  // Partial delivery at a destination based on currently collected pickup SCU
+  const handlePartialDeliverLocation = useCallback((locationName: string) => {
+    setContracts((prev) => applyPartialDeliveryAtLocation(prev, locationName));
   }, []);
 
   // Collect All Boxes in a contract
@@ -254,14 +288,12 @@ export default function App() {
     setIsModalOpen(true);
   }, []);
 
-  const handleOpenNewModal = () => {
+  const handleOpenNewModal = useCallback(() => {
     setContractToEdit(null);
     setIsModalOpen(true);
-  };
+  }, []);
 
-  // User requested:
-  // "In Hauling, when you click plot on nav map if individual it automatically adds the contract to the ship if not yet added."
-  const handleOpenPlotOnNavMap = (contract?: HaulingContract) => {
+  const handleOpenPlotOnNavMap = useCallback((contract?: HaulingContract) => {
     if (contract) {
       setContracts((prev) =>
         prev.map((c) => (c.id === contract.id ? { ...c, inTruck: true } : c))
@@ -271,32 +303,33 @@ export default function App() {
       setTargetContractForPlot(null);
     }
     setIsSelectLocationOpen(true);
-  };
+  }, []);
 
-  // User requested:
-  // "Change the PLOT ON NAV MAP on top on the right side of ADD CONTRACT into PLOT ALL ON NAV MAP this button automatically adds all contracts to the ship if not yet added."
-  const handlePlotAllOnNavMap = () => {
+  const handlePlotAllOnNavMap = useCallback(() => {
     setContracts((prev) =>
       prev.map((c) => (c.status !== 'completed' ? { ...c, inTruck: true } : c))
     );
     setTargetContractForPlot(null);
     setIsSelectLocationOpen(true);
-  };
+  }, []);
 
-  const handleSelectLocation = (locationName: string) => {
-    setCurrentShipLocation(locationName);
-    if (targetContractForPlot) {
-      setContracts((prev) =>
-        prev.map((c) => (c.id === targetContractForPlot.id ? { ...c, inTruck: true } : c))
-      );
-    }
-    setActiveTab('map');
-  };
+  const handleSelectLocation = useCallback(
+    (locationName: string) => {
+      setCurrentShipLocation(locationName);
+      if (targetContractForPlot) {
+        setContracts((prev) =>
+          prev.map((c) => (c.id === targetContractForPlot.id ? { ...c, inTruck: true } : c))
+        );
+      }
+      setActiveTab('map');
+    },
+    [targetContractForPlot]
+  );
 
-  const handleViewLocationOnMap = (locationName: string) => {
-    setCurrentShipLocation(locationName);
-    setActiveTab('map');
-  };
+  const handleGoToShipTab = useCallback(() => setActiveTab('ship'), []);
+  const handleGoToMapTab = useCallback(() => setActiveTab('map'), []);
+  const handleOpenSelectLocation = useCallback(() => setIsSelectLocationOpen(true), []);
+  const handleOpenFeedback = useCallback(() => setIsFeedbackOpen(true), []);
 
   const truckCount = useMemo(
     () => contracts.filter((c) => c.inTruck && c.status !== 'completed').length,
@@ -358,12 +391,12 @@ export default function App() {
         activeTab={activeTab}
         setActiveTab={handleSetActiveTab}
         shipCount={truckCount}
-        onOpenFeedback={() => setIsFeedbackOpen(true)}
+        onOpenFeedback={handleOpenFeedback}
         lang={lang}
         setLang={setLang}
       />
 
-      {/* Main Viewport Workspace - Balanced ergonomic width for wide & standard monitors */}
+      {/* Main Viewport Workspace */}
       <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 bg-gradient-to-b from-[#090f1d] to-[#060913]">
         <div className="w-full max-w-[1480px] mx-auto pb-16">
           {activeTab === 'hauling' && (
@@ -380,7 +413,7 @@ export default function App() {
               onClearHistory={handleClearHistory}
               onClearAllContracts={handleClearAllContracts}
               onOpenNewContractModal={handleOpenNewModal}
-              onGoToTruckTab={() => setActiveTab('ship')}
+              onGoToTruckTab={handleGoToShipTab}
               onPlotOnNavMap={handleOpenPlotOnNavMap}
               onPlotAllOnNavMap={handlePlotAllOnNavMap}
               onCompleteContracts={handleFinalizeCompletedRoute}
@@ -389,77 +422,75 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'trading' && (
-            <div className="bg-[#09101d] border border-[#16253c] rounded-2xl p-8 text-center space-y-2 font-mono">
-              <span className="inline-block text-[10px] px-2.5 py-0.5 rounded bg-amber-950/60 text-amber-300 border border-amber-700/40 font-bold uppercase tracking-wider">
-                PENDING MODULE
-              </span>
-              <h2 className="font-scifi text-lg font-bold text-white uppercase tracking-wider pt-1">
-                COMMODITY TRADING TELEMETRY
-              </h2>
-              <p className="text-xs text-slate-400 max-w-md mx-auto">
-                The Trading module is currently pending and will be enabled in a future update.
-              </p>
-            </div>
-          )}
+          <Suspense fallback={<TabFallback />}>
+            {activeTab === 'map' && (
+              <NavMap
+                contracts={contracts}
+                onRemoveFromTruck={handleToggleTruck}
+                truckCount={truckCount}
+                currentShipLocation={currentShipLocation}
+                onOpenSelectLocation={handleOpenSelectLocation}
+                onSelectLocation={handleSelectLocation}
+                onToggleLocationStop={handleToggleLocationStop}
+                onToggleLocationByName={handleToggleLocationByName}
+                onPartialDeliverLocation={handlePartialDeliverLocation}
+                onFinalizeCompletedRoute={handleFinalizeCompletedRoute}
+                selectedShip={selectedShip}
+                selectedShipId={selectedShipId}
+                onSelectShipId={handleSelectShipId}
+              />
+            )}
 
-          {activeTab === 'map' && (
-            <NavMap
-              contracts={contracts}
-              onRemoveFromTruck={handleToggleTruck}
-              truckCount={truckCount}
-              currentShipLocation={currentShipLocation}
-              onOpenSelectLocation={() => setIsSelectLocationOpen(true)}
-              onSelectLocation={handleSelectLocation}
-              onToggleLocationStop={handleToggleLocationStop}
-              onToggleLocationByName={handleToggleLocationByName}
-              onFinalizeCompletedRoute={handleFinalizeCompletedRoute}
-            />
-          )}
+            {activeTab === 'ship' && (
+              <ShipView
+                contracts={contracts}
+                onRemoveFromShip={handleToggleTruck}
+                onGoToNavMap={handleGoToMapTab}
+                selectedShipId={selectedShipId}
+                onSelectShipId={handleSelectShipId}
+              />
+            )}
 
-          {activeTab === 'ship' && (
-            <ShipView
-              contracts={contracts}
-              onRemoveFromShip={handleToggleTruck}
-              onGoToNavMap={() => setActiveTab('map')}
-              selectedShipId={selectedShipId}
-              onSelectShipId={handleSelectShipId}
-            />
-          )}
+            {activeTab === 'guide' && <GuideView />}
 
-          {activeTab === 'guide' && <GuideView />}
-
-          {activeTab === 'changelogs' && <ChangelogsView />}
+            {activeTab === 'changelogs' && <ChangelogsView />}
+          </Suspense>
         </div>
       </main>
 
-      {/* New / Edit Contract Modal with OCR */}
-      <NewContractModal
-        isOpen={isModalOpen}
-        onClose={() => {
-          setIsModalOpen(false);
-          setContractToEdit(null);
-        }}
-        onSubmit={handleSaveContract}
-        contractToEdit={contractToEdit}
-        selectedShip={selectedShip}
-        existingContracts={contracts}
-      />
+      {/* Lazy-mounted Modals (only mounted when open to save DOM & listener overhead) */}
+      <Suspense fallback={null}>
+        {isModalOpen && (
+          <NewContractModal
+            isOpen={isModalOpen}
+            onClose={() => {
+              setIsModalOpen(false);
+              setContractToEdit(null);
+            }}
+            onSubmit={handleSaveContract}
+            contractToEdit={contractToEdit}
+            selectedShip={selectedShip}
+            existingContracts={contracts}
+          />
+        )}
 
-      {/* Select Current Location for Route Optimization Modal */}
-      <SelectLocationModal
-        isOpen={isSelectLocationOpen}
-        onClose={() => setIsSelectLocationOpen(false)}
-        onSelectLocation={handleSelectLocation}
-        contract={targetContractForPlot}
-        currentLocation={currentShipLocation}
-      />
+        {isSelectLocationOpen && (
+          <SelectLocationModal
+            isOpen={isSelectLocationOpen}
+            onClose={() => setIsSelectLocationOpen(false)}
+            onSelectLocation={handleSelectLocation}
+            contract={targetContractForPlot}
+            currentLocation={currentShipLocation}
+          />
+        )}
 
-      {/* Feedback Modal */}
-      <FeedbackModal
-        isOpen={isFeedbackOpen}
-        onClose={() => setIsFeedbackOpen(false)}
-      />
+        {isFeedbackOpen && (
+          <FeedbackModal
+            isOpen={isFeedbackOpen}
+            onClose={() => setIsFeedbackOpen(false)}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

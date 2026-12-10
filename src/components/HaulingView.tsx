@@ -1,8 +1,10 @@
 import React, { useState, useMemo, useCallback } from 'react';
 import { HaulingContract, ShipPreset } from '../types';
 import { formatAuec, formatDurationHMS, getManifestMetrics, calculateContainerBreakdown } from '../utils/cargoMath';
-import { LOCATIONS_LIST, getCargoElevatorType, getStationOperationalInfo } from '../data/commoditiesData';
+import { LOCATIONS_LIST, getCargoElevatorType, getCargoElevatorLabel, getCargoElevatorTooltip, getStationOperationalInfo } from '../data/commoditiesData';
+import { getShipHaulingCapacity, getShipVaultCapacity, getShipManualOnlyCapacity } from '../data/shipsData';
 import { ContractCard } from './ContractCard';
+import { CalculatorGridPlanner } from './CalculatorGridPlanner';
 import {
   Package,
   MapPin,
@@ -261,31 +263,39 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
           </div>
 
           {/* Ship Cargo Hold */}
-          <div className="space-y-1 lg:pl-6 pt-3 lg:pt-0">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
-                Ship Cargo Hold
-              </span>
-              {selectedShip && (
-                <span className="text-[10px] font-mono text-teal-400/80 truncate max-w-[110px]" title={selectedShip.name}>
-                  {selectedShip.name}
-                </span>
-              )}
-            </div>
-            <div className="text-2xl font-mono font-bold tabular-nums flex items-baseline gap-1.5">
-              <span className={selectedShip && metrics.inHold > selectedShip.cargoSCU ? 'text-red-400' : 'text-white'}>
-                {metrics.inHold}
-              </span>
-              <span className="text-sm font-normal text-slate-500">
-                / {selectedShip ? selectedShip.cargoSCU : 0} SCU
-              </span>
-            </div>
-            <div className="text-[11px] font-mono text-slate-500">
-              {selectedShip && selectedShip.cargoSCU > 0
-                ? `${Math.round((metrics.inHold / selectedShip.cargoSCU) * 100)}% capacity loaded`
-                : 'No ship active'}
-            </div>
-          </div>
+          {(() => {
+            const haulCap = selectedShip ? getShipHaulingCapacity(selectedShip) : 0;
+            const vaultCap = selectedShip ? getShipVaultCapacity(selectedShip) : 0;
+            const manualCap = selectedShip ? getShipManualOnlyCapacity(selectedShip) : 0;
+            const pct = haulCap > 0 ? Math.round((metrics.inHold / haulCap) * 100) : 0;
+            return (
+              <div className="space-y-1 lg:pl-6 pt-3 lg:pt-0">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
+                    Ship Cargo Hold
+                  </span>
+                  {selectedShip && (
+                    <span className="text-[10px] font-mono text-teal-400/80 truncate max-w-[110px]" title={selectedShip.name}>
+                      {selectedShip.name}
+                    </span>
+                  )}
+                </div>
+                <div className="text-2xl font-mono font-bold tabular-nums flex items-baseline gap-1.5">
+                  <span className={selectedShip && metrics.inHold > haulCap ? 'text-red-400' : 'text-white'}>
+                    {metrics.inHold}
+                  </span>
+                  <span className="text-sm font-normal text-slate-500">
+                    / {haulCap} SCU
+                  </span>
+                </div>
+                <div className="text-[11px] font-mono text-slate-500">
+                  {selectedShip && haulCap > 0
+                    ? `${pct}% haulable${manualCap > 0 ? ` (+${manualCap}M)` : ''}${vaultCap > 0 ? ` (+${vaultCap}V)` : ''}`
+                    : 'No ship active'}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Mission Progress */}
           <div className="space-y-1 lg:pl-6 pt-3 lg:pt-0">
@@ -452,14 +462,14 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
               <span className="text-slate-600">·</span>
               <span>Nyx <strong className="text-sky-400 font-medium">{LOCATION_DIRECTORY_STATS.nyxCount}</strong></span>
               <span className="text-slate-600">·</span>
-              <span className="inline-flex items-center gap-1.5">
+              <span className="inline-flex items-center gap-1.5" title="Locations equipped with both External Loading Docks and Internal Hangar Elevators">
                 <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block"></span>
-                <strong className="text-emerald-300 font-medium">{LOCATION_DIRECTORY_STATS.extCount}</strong> External Elevators
+                <strong className="text-emerald-300 font-medium">{LOCATION_DIRECTORY_STATS.extCount}</strong> External &amp; Internal
               </span>
               <span className="text-slate-600">·</span>
-              <span className="inline-flex items-center gap-1.5">
+              <span className="inline-flex items-center gap-1.5" title="Locations with Internal Cargo Elevators ONLY (no External Loading Dock)">
                 <span className="w-2 h-2 rounded-full bg-amber-400/80 inline-block"></span>
-                <strong className="text-slate-300 font-medium">{LOCATION_DIRECTORY_STATS.internalCount}</strong> Hangar Only
+                <strong className="text-slate-300 font-medium">{LOCATION_DIRECTORY_STATS.internalCount}</strong> Internal Only
               </span>
             </div>
 
@@ -584,13 +594,13 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                     })}
                   </div>
 
-                  {/* Elevator Capability Filter */}
+                  {/* Cargo Capability Filter */}
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="text-[10px] text-slate-500 uppercase tracking-wider mr-1 font-semibold">Elevator:</span>
                     {[
                       { id: 'ALL', label: 'All Elevators' },
-                      { id: 'external', label: 'External Elevator' },
-                      { id: 'internal', label: 'Hangar Only' },
+                      { id: 'external', label: 'External & Internal' },
+                      { id: 'internal', label: 'Internal Cargo Elevator ONLY' },
                     ].map((item) => {
                       const isActive = elevatorFilter === item.id;
                       return (
@@ -676,7 +686,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                         {/* Table Header Row */}
                         <div className="hidden lg:grid grid-cols-12 gap-3 px-4 py-2.5 bg-[#050a14] text-[10px] uppercase tracking-wider text-slate-500 font-mono font-semibold border-b border-[#142136]">
                           <div className="col-span-3">Facility & Location</div>
-                          <div className="col-span-2">Elevator Capability</div>
+                          <div className="col-span-2">Cargo Capability</div>
                           <div className="col-span-2">Hangars / Pads</div>
                           <div className="col-span-2">Maintenance & Medical</div>
                           <div className="col-span-2">Trading & Security</div>
@@ -716,18 +726,24 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                                   </div>
                                 </div>
 
-                                {/* Col 2: Elevator Capability */}
-                                <div className="lg:col-span-2 flex items-center">
+                                {/* Col 2: Cargo Capability */}
+                                <div className="lg:col-span-2 flex items-center" title={getCargoElevatorTooltip(elevatorType)}>
                                   {isExternalElevator ? (
-                                    <span className="inline-flex items-center gap-1.5 text-xs text-emerald-300 font-medium">
-                                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"></span>
-                                      <span>External Elevator</span>
-                                    </span>
+                                    <div className="flex items-start gap-1.5 min-w-0">
+                                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0 mt-1.5"></span>
+                                      <div className="min-w-0 leading-tight">
+                                        <span className="text-xs text-emerald-300 font-medium block">External &amp; Internal</span>
+                                        <span className="text-[10px] text-emerald-400/70 block">Loading Dock + Hangar</span>
+                                      </div>
+                                    </div>
                                   ) : (
-                                    <span className="inline-flex items-center gap-1.5 text-xs text-slate-400 font-medium">
-                                      <span className="w-1.5 h-1.5 rounded-full bg-amber-400/80 shrink-0"></span>
-                                      <span>Hangar Only</span>
-                                    </span>
+                                    <div className="flex items-start gap-1.5 min-w-0">
+                                      <span className="w-1.5 h-1.5 rounded-full bg-amber-400/80 shrink-0 mt-1.5"></span>
+                                      <div className="min-w-0 leading-tight">
+                                        <span className="text-xs text-slate-300 font-medium block">Internal Elevator ONLY</span>
+                                        <span className="text-[10px] text-slate-500 block">No Loading Dock</span>
+                                      </div>
+                                    </div>
                                   )}
                                 </div>
 
@@ -849,16 +865,16 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                                 </div>
 
                                 {/* Elevator Status */}
-                                <div>
+                                <div title={getCargoElevatorTooltip(elevatorType)}>
                                   {isExternalElevator ? (
                                     <span className="inline-flex items-center gap-1.5 text-xs text-emerald-300 font-medium">
                                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"></span>
-                                      <span>External Cargo Elevator</span>
+                                      <span>{getCargoElevatorLabel('external', 'full')}</span>
                                     </span>
                                   ) : (
-                                    <span className="inline-flex items-center gap-1.5 text-xs text-slate-400 font-medium">
+                                    <span className="inline-flex items-center gap-1.5 text-xs text-amber-300/90 font-medium">
                                       <span className="w-1.5 h-1.5 rounded-full bg-amber-400/80 shrink-0"></span>
-                                      <span>Hangar Only (Internal)</span>
+                                      <span>{getCargoElevatorLabel('internal', 'full')}</span>
                                     </span>
                                   )}
                                 </div>
@@ -914,74 +930,78 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
       )}
 
       {subTab === 'calculator' && (
-        <div className="bg-[#0b1220] border border-[#1b2b45] rounded-xl p-5 space-y-5">
-          <div className="flex items-center justify-between pb-2 border-b border-[#182740]">
-            <div>
-              <h3 className="font-scifi text-base font-bold text-teal-400 tracking-wider flex items-center gap-2">
-                <Calculator className="w-4 h-4" />
-                <span>SCU CONTAINER DECOMPOSITION CALCULATOR</span>
-              </h3>
-              <p className="text-xs font-mono text-slate-400 mt-0.5">
-                Calculate the exact container breakdown for any cargo load based on Star Citizen SCU crate sizes.
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-mono text-teal-400 uppercase mb-1">
-                Cargo Volume (SCU)
-              </label>
-              <input
-                type="number"
-                value={calcSCU}
-                onChange={(e) => setCalcSCU(Math.max(1, Number(e.target.value)))}
-                className="w-full bg-[#070c16] border border-[#1d2d48] rounded-lg px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-teal-400"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-mono text-teal-400 uppercase mb-1">
-                Max Allowed SCU Crate Size
-              </label>
-              <select
-                value={calcMaxBox}
-                onChange={(e) => setCalcMaxBox(Number(e.target.value))}
-                className="w-full bg-[#070c16] border border-[#1d2d48] rounded-lg px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-teal-400"
-              >
-                <option value={32}>32 SCU (Large Hull Clamps / Heavy Bays)</option>
-                <option value={24}>24 SCU</option>
-                <option value={16}>16 SCU (Standard Medium Bay)</option>
-                <option value={8}>8 SCU (Standard Small Bay)</option>
-                <option value={4}>4 SCU</option>
-                <option value={2}>2 SCU</option>
-                <option value={1}>1 SCU (Individual Hand Crane)</option>
-              </select>
-            </div>
-          </div>
-
-          {/* Container Breakdown Display */}
-          <div className="bg-[#080e1a] border border-[#182740] rounded-xl p-4 space-y-3">
-            <div className="flex items-center justify-between text-xs font-mono text-slate-300">
-              <span>
-                Total Containers:{' '}
-                <strong className="text-teal-400 font-bold">{calcBoxes.length} scu crates</strong>
-              </span>
-              <span className="text-slate-400">
-                Formula: Greedy Largest SCU Decomposition
-              </span>
+        <div className="space-y-6">
+          <div className="bg-[#0b1220] border border-[#1b2b45] rounded-xl p-5 space-y-5">
+            <div className="flex items-center justify-between pb-2 border-b border-[#182740]">
+              <div>
+                <h3 className="font-scifi text-base font-bold text-teal-400 tracking-wider flex items-center gap-2">
+                  <Calculator className="w-4 h-4" />
+                  <span>SCU CONTAINER DECOMPOSITION CALCULATOR</span>
+                </h3>
+                <p className="text-xs font-mono text-slate-400 mt-0.5">
+                  Calculate the exact container breakdown for any cargo load based on Star Citizen SCU crate sizes.
+                </p>
+              </div>
             </div>
 
-            <div className="flex flex-wrap gap-1.5 max-h-56 overflow-y-auto pr-1">
-              {calcBoxes.map((crate, idx) => (
-                <div
-                  key={idx}
-                  className="min-w-6 h-6 px-1.5 rounded-md text-[11px] font-mono font-bold flex items-center justify-center bg-[#112429] text-[#38d9b9] border border-[#38d9b9]/40"
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-mono text-teal-400 uppercase mb-1">
+                  Cargo Volume (SCU)
+                </label>
+                <input
+                  type="number"
+                  value={calcSCU}
+                  onChange={(e) => setCalcSCU(Math.max(1, Number(e.target.value)))}
+                  className="w-full bg-[#070c16] border border-[#1d2d48] rounded-lg px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-teal-400"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-mono text-teal-400 uppercase mb-1">
+                  Max Allowed SCU Crate Size
+                </label>
+                <select
+                  value={calcMaxBox}
+                  onChange={(e) => setCalcMaxBox(Number(e.target.value))}
+                  className="w-full bg-[#070c16] border border-[#1d2d48] rounded-lg px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-teal-400"
                 >
-                  {crate.size}
-                </div>
-              ))}
+                  <option value={32}>32 SCU (Large Hull Clamps / Heavy Bays)</option>
+                  <option value={24}>24 SCU</option>
+                  <option value={16}>16 SCU (Standard Medium Bay)</option>
+                  <option value={8}>8 SCU (Standard Small Bay)</option>
+                  <option value={4}>4 SCU</option>
+                  <option value={2}>2 SCU</option>
+                  <option value={1}>1 SCU (Individual Hand Crane)</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Container Breakdown Display */}
+            <div className="bg-[#080e1a] border border-[#182740] rounded-xl p-4 space-y-3">
+              <div className="flex items-center justify-between text-xs font-mono text-slate-300">
+                <span>
+                  Total Containers:{' '}
+                  <strong className="text-teal-400 font-bold">{calcBoxes.length} scu crates</strong>
+                </span>
+                <span className="text-slate-400">
+                  Formula: Greedy Largest SCU Decomposition
+                </span>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5 max-h-56 overflow-y-auto pr-1">
+                {calcBoxes.map((crate, idx) => (
+                  <div
+                    key={idx}
+                    className="min-w-6 h-6 px-1.5 rounded-md text-[11px] font-mono font-bold flex items-center justify-center bg-[#112429] text-[#38d9b9] border border-[#38d9b9]/40"
+                  >
+                    {crate.size}
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
+
+          <CalculatorGridPlanner defaultShipId={selectedShip?.id} />
         </div>
       )}
 

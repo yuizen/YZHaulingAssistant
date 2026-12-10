@@ -1,5 +1,5 @@
-import { createWorker, Worker } from 'tesseract.js';
-import { COMMODITIES_LIST, LOCATIONS_LIST } from '../data/commoditiesData';
+import { createWorker, OEM, PSM, Worker, Block } from 'tesseract.js';
+import { COMMODITIES_LIST, LOCATIONS_LIST, findLocationEntry } from '../data/commoditiesData';
 import { SystemName } from '../types';
 
 export interface ParsedContractOCR {
@@ -12,12 +12,42 @@ export interface ParsedContractOCR {
   pickups: { location: string; scu: number; commodity: string }[];
   destinations: { location: string; scu: number; commodity: string }[];
   rawText: string;
+  confidence: number;
+  warnings: string[];
+  matchedLocationsCount: number;
 }
+
+interface OcrLineBox {
+  text: string;
+  confidence: number;
+  bbox: { x0: number; y0: number; x1: number; y1: number };
+}
+
+interface PreprocessedCanvasResult {
+  dataUrl: string;
+  canvas: HTMLCanvasElement;
+  sourceCanvas: HTMLCanvasElement;
+  width: number;
+  height: number;
+}
+
+// Pre-indexed sorted locations (longest first) and commodities for fast fuzzy matching
+const SORTED_LOCATION_ENTRIES = [...LOCATIONS_LIST]
+  .map((loc) => ({
+    name: loc.name,
+    lower: loc.name.toLowerCase(),
+    system: loc.system,
+  }))
+  .sort((a, b) => b.lower.length - a.lower.length);
+
+const COMMODITY_ENTRIES = COMMODITIES_LIST.map((name) => ({
+  name,
+  lower: name.toLowerCase(),
+}));
 
 /**
  * Cached dedicated background Web Worker instance.
- * Reusing this worker eliminates repeated WASM initialization overhead,
- * maintaining sub-1.5 second execution times.
+ * Reusing this worker eliminates repeated WASM initialization overhead.
  */
 let cachedWorker: Worker | null = null;
 let workerInitializingPromise: Promise<Worker> | null = null;
@@ -34,18 +64,18 @@ async function getBackgroundWorker(
   }
 
   workerInitializingPromise = (async () => {
-    onProgress?.(10, 'Initializing background worker thread...');
+    onProgress?.(10, 'Initializing local Tesseract LSTM engine...');
 
-    const worker = await createWorker('eng', 1, {
+    const worker = await createWorker('eng', OEM.LSTM_ONLY, {
       logger: (m) => {
         if (m.status === 'recognizing text') {
-          const pct = Math.round((m.progress || 0) * 70) + 25;
+          const pct = Math.round((m.progress || 0) * 55) + 25;
           onProgress?.(
             pct,
             `Recognizing mobiGlas text (${Math.round((m.progress || 0) * 100)}%)...`
           );
         } else if (m.status) {
-          onProgress?.(20, `${m.status}...`);
+          onProgress?.(18, `${m.status}...`);
         }
       },
     });
@@ -68,15 +98,16 @@ export async function terminateBackgroundWorker(): Promise<void> {
 }
 
 /**
- * Fast HTML5 canvas downscaler & pixel pre-filter:
- * 1. Clamps maximum resolution to 1920px width.
- * 2. Grayscale thresholding to isolate mobiGlas text and crush holographic glow.
+ * High-accuracy HTML5 canvas preprocessor for Star Citizen mobiGlas screenshots:
+ * 1. Upscales small/medium snips (<1600px up to 2.2x / 2000px) and caps 4K captures at 2400px.
+ * 2. Retains an unbloated resized `sourceCanvas` for 4x Pass-2 numeric ROI crops (prevents 6 -> 8 stroke closing).
+ * 3. Uses HUD-channel weighting + integral adaptive normalization on Pass-1 canvas with controlled gain (1.22).
  */
 export async function preprocessImageForSpeed(
   imageSource: File | string,
   onProgress?: (progress: number, status: string) => void
-): Promise<string> {
-  onProgress?.(5, 'Optimizing canvas resolution & filtering pixel noise...');
+): Promise<PreprocessedCanvasResult> {
+  onProgress?.(5, 'Upscaling & normalizing mobiGlas contrast...');
 
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -84,56 +115,142 @@ export async function preprocessImageForSpeed(
 
     img.onload = () => {
       try {
-        const MAX_WIDTH = 1920;
-        let targetWidth = img.naturalWidth || img.width;
-        let targetHeight = img.naturalHeight || img.height;
+        const srcW = img.naturalWidth || img.width;
+        const srcH = img.naturalHeight || img.height;
 
-        if (targetWidth > MAX_WIDTH) {
-          const ratio = MAX_WIDTH / targetWidth;
-          targetWidth = MAX_WIDTH;
-          targetHeight = Math.round(targetHeight * ratio);
+        let targetWidth = srcW;
+        let targetHeight = srcH;
+
+        if (srcW > 2400) {
+          const ratio = 2400 / srcW;
+          targetWidth = 2400;
+          targetHeight = Math.round(srcH * ratio);
+        } else if (srcW > 0 && srcW < 1600) {
+          const scale = Math.min(2.2, 2000 / srcW);
+          targetWidth = Math.round(srcW * scale);
+          targetHeight = Math.round(srcH * scale);
         }
+
+        const sourceCanvas = document.createElement('canvas');
+        sourceCanvas.width = targetWidth;
+        sourceCanvas.height = targetHeight;
+        const sourceCtx = sourceCanvas.getContext('2d', { willReadFrequently: true });
 
         const canvas = document.createElement('canvas');
         canvas.width = targetWidth;
         canvas.height = targetHeight;
-
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        if (!ctx) {
-          resolve(typeof imageSource === 'string' ? imageSource : URL.createObjectURL(imageSource));
+
+        if (!ctx || !sourceCtx) {
+          resolve({
+            dataUrl: img.src,
+            canvas,
+            sourceCanvas,
+            width: targetWidth,
+            height: targetHeight,
+          });
           return;
         }
 
+        sourceCtx.imageSmoothingEnabled = true;
+        sourceCtx.imageSmoothingQuality = 'high';
+        sourceCtx.drawImage(img, 0, 0, targetWidth, targetHeight);
+
         ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'medium';
-        ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(sourceCanvas, 0, 0);
 
         const imgData = ctx.getImageData(0, 0, targetWidth, targetHeight);
         const data = imgData.data;
-        const total = data.length;
+        const pixelCount = targetWidth * targetHeight;
 
-        for (let i = 0; i < total; i += 4) {
-          const r = data[i];
-          const g = data[i + 1];
-          const b = data[i + 2];
+        // Pass A: Extract HUD-weighted luminance buffer
+        const lumBuf = new Float32Array(pixelCount);
+        for (let p = 0; p < pixelCount; p++) {
+          const idx = p * 4;
+          const r = data[idx];
+          const g = data[idx + 1];
+          const b = data[idx + 2];
 
-          const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+          const stdLum = 0.299 * r + 0.587 * g + 0.114 * b;
+          const cyanHud = 0.15 * r + 0.5 * g + 0.35 * b;
+          const amberHud = 0.55 * r + 0.4 * g + 0.05 * b;
+          lumBuf[p] = Math.max(stdLum, cyanHud, amberHud);
+        }
 
-          // Star Citizen mobiGlas background is ~15-30 lum, text is ~90-255 lum.
-          // Clean background to black and boost text contrast without clipping character loops:
-          const v = lum < 35 ? 0 : Math.min(255, Math.round(lum * 1.15));
+        // Pass B: Build integral image for O(1) local window mean (33x33 neighborhood)
+        const stride = targetWidth + 1;
+        const integral = new Float64Array(stride * (targetHeight + 1));
+        for (let y = 1; y <= targetHeight; y++) {
+          let rowSum = 0;
+          const srcRow = (y - 1) * targetWidth;
+          const dstRow = y * stride;
+          const prevRow = (y - 1) * stride;
+          for (let x = 1; x <= targetWidth; x++) {
+            rowSum += lumBuf[srcRow + x - 1];
+            integral[dstRow + x] = integral[prevRow + x] + rowSum;
+          }
+        }
 
-          data[i] = v;
-          data[i + 1] = v;
-          data[i + 2] = v;
+        const radius = 16;
+        for (let y = 0; y < targetHeight; y++) {
+          const y0 = Math.max(0, y - radius);
+          const y1 = Math.min(targetHeight - 1, y + radius);
+          const row0 = y0 * stride;
+          const row1 = (y1 + 1) * stride;
+
+          for (let x = 0; x < targetWidth; x++) {
+            const x0 = Math.max(0, x - radius);
+            const x1 = Math.min(targetWidth - 1, x + radius);
+            const area = (x1 - x0 + 1) * (y1 - y0 + 1);
+            const localSum =
+              integral[row1 + x1 + 1] -
+              integral[row0 + x1 + 1] -
+              integral[row1 + x0] +
+              integral[row0 + x0];
+            const localMean = localSum / area;
+
+            const p = y * targetWidth + x;
+            const lum = lumBuf[p];
+
+            // Controlled gain (1.22, linear gamma) keeps thin loops open ('6' vs '8', '4' vs '9', '1' vs '¤')
+            const threshold = Math.max(28, localMean + 10);
+            let fg = 0;
+            if (lum > threshold) {
+              const headroom = Math.max(36, 255 - threshold);
+              const normalized = Math.min(1, ((lum - threshold) / headroom) * 1.22);
+              fg = Math.round(normalized * 255);
+            }
+
+            // Invert polarity: dark glyphs on pure white paper
+            const inv = 255 - fg;
+            const idx = p * 4;
+            data[idx] = inv;
+            data[idx + 1] = inv;
+            data[idx + 2] = inv;
+            data[idx + 3] = 255;
+          }
         }
 
         ctx.putImageData(imgData, 0, 0);
-        // Use lossless PNG to prevent JPEG DCT block noise and ringing around text glyphs
-        resolve(canvas.toDataURL('image/png'));
+        resolve({
+          dataUrl: canvas.toDataURL('image/png'),
+          canvas,
+          sourceCanvas,
+          width: targetWidth,
+          height: targetHeight,
+        });
       } catch (err) {
         console.warn('Canvas pre-filter exception, using raw image:', err);
-        resolve(typeof imageSource === 'string' ? imageSource : URL.createObjectURL(imageSource));
+        const fallbackCanvas = document.createElement('canvas');
+        const fallbackSource = document.createElement('canvas');
+        resolve({
+          dataUrl: img.src,
+          canvas: fallbackCanvas,
+          sourceCanvas: fallbackSource,
+          width: 1920,
+          height: 1080,
+        });
       }
     };
 
@@ -155,8 +272,532 @@ export async function preprocessImageForSpeed(
 }
 
 /**
+ * Extract structured bounding-box lines from Tesseract blocks.
+ */
+function extractLinesFromBlocks(blocks: Block[] | null | undefined): OcrLineBox[] {
+  if (!blocks || blocks.length === 0) return [];
+  const lines: OcrLineBox[] = [];
+  for (const block of blocks) {
+    for (const para of block.paragraphs || []) {
+      for (const line of para.lines || []) {
+        const text = (line.text || '').trim();
+        if (text) {
+          lines.push({
+            text,
+            confidence: typeof line.confidence === 'number' ? line.confidence : 0,
+            bbox: line.bbox,
+          });
+        }
+      }
+    }
+  }
+  return lines;
+}
+
+/**
+ * Groups boxes that sit on the same horizontal baseline (left-to-right) before sorting top-to-bottom.
+ * Ensures split top-right header entries ("Reward" + "¤ 1,268,250") stay aligned on a single line.
+ */
+function sortAndMergeHeaderRows(boxes: OcrLineBox[]): string[] {
+  if (boxes.length === 0) return [];
+  const sorted = [...boxes].sort((a, b) => {
+    const ya = (a.bbox.y0 + a.bbox.y1) / 2;
+    const yb = (b.bbox.y0 + b.bbox.y1) / 2;
+    return ya - yb;
+  });
+
+  const rows: OcrLineBox[][] = [];
+  for (const box of sorted) {
+    const cy = (box.bbox.y0 + box.bbox.y1) / 2;
+    const h = Math.max(10, box.bbox.y1 - box.bbox.y0);
+    const matchingRow = rows.find((row) => {
+      const ref = row[0];
+      const refCy = (ref.bbox.y0 + ref.bbox.y1) / 2;
+      const refH = Math.max(10, ref.bbox.y1 - ref.bbox.y0);
+      return Math.abs(cy - refCy) <= Math.max(h, refH) * 0.65;
+    });
+    if (matchingRow) {
+      matchingRow.push(box);
+    } else {
+      rows.push([box]);
+    }
+  }
+
+  return rows.map((row) =>
+    row
+      .sort((a, b) => a.bbox.x0 - b.bbox.x0)
+      .map((b) => b.text)
+      .join(' ')
+  );
+}
+
+/**
+ * Spatially separate Star Citizen's 2-column mobiGlas layout (Left Briefing vs Right Objectives)
+ * so text from adjacent columns never bleeds into a single parsed line.
+ */
+function buildSpatiallyPartitionedText(
+  lines: OcrLineBox[],
+  imageWidth: number,
+  imageHeight: number,
+  fallbackRawText: string
+): string {
+  if (lines.length === 0) return fallbackRawText;
+
+  const headerCutoffY = imageHeight * 0.25;
+  const headerLeft: OcrLineBox[] = [];
+  const headerRight: OcrLineBox[] = [];
+  const bodyLines: OcrLineBox[] = [];
+
+  for (const l of lines) {
+    if (l.bbox.y0 < headerCutoffY) {
+      if (l.bbox.x0 >= imageWidth * 0.52) {
+        headerRight.push(l);
+      } else {
+        headerLeft.push(l);
+      }
+    } else {
+      bodyLines.push(l);
+    }
+  }
+
+  // Detect if body contains two clear columns (wide mobiGlas layout)
+  const leftBody = bodyLines.filter((l) => l.bbox.x0 < imageWidth * 0.46);
+  const rightBody = bodyLines.filter((l) => l.bbox.x0 >= imageWidth * 0.46);
+  const hasTwoColumns = leftBody.length >= 2 && rightBody.length >= 2;
+
+  const sortByY = (arr: OcrLineBox[]) => [...arr].sort((a, b) => a.bbox.y0 - b.bbox.y0);
+
+  if (!hasTwoColumns) {
+    return [
+      ...sortAndMergeHeaderRows(headerLeft),
+      ...sortAndMergeHeaderRows(headerRight),
+      ...sortByY(bodyLines).map((l) => l.text),
+    ].join('\n');
+  }
+
+  return [
+    ...sortAndMergeHeaderRows(headerLeft),
+    ...sortAndMergeHeaderRows(headerRight),
+    ...sortByY(leftBody).map((l) => l.text),
+    ...sortByY(rightBody).map((l) => l.text),
+  ].join('\n');
+}
+
+/**
+ * Creates a clean, unbloated grayscale-inverted crop from `sourceCanvas` with linear percentile stretch
+ * and optional leading currency-glyph (`¤`) trimming via horizontal gap projection.
+ */
+function renderCleanGrayCrop(
+  sourceCanvas: HTMLCanvasElement,
+  sx: number,
+  sy: number,
+  sw: number,
+  sh: number,
+  scale: number,
+  trimLeadingIcon: boolean
+): HTMLCanvasElement | null {
+  const srcCtx = sourceCanvas.getContext('2d', { willReadFrequently: true });
+  if (!srcCtx || sw < 6 || sh < 4) return null;
+
+  const srcData = srcCtx.getImageData(sx, sy, sw, sh);
+  const px = srcData.data;
+  const lum = new Float32Array(sw * sh);
+  let minLum = 255;
+  let maxLum = 0;
+
+  for (let i = 0; i < sw * sh; i++) {
+    const p = i * 4;
+    const v = 0.299 * px[p] + 0.587 * px[p + 1] + 0.114 * px[p + 2];
+    lum[i] = v;
+    if (v < minLum) minLum = v;
+    if (v > maxLum) maxLum = v;
+  }
+
+  // Estimate dark background floor from the 25th percentile luminance
+  const sortedSample: number[] = [];
+  const step = Math.max(1, Math.floor((sw * sh) / 600));
+  for (let i = 0; i < sw * sh; i += step) sortedSample.push(lum[i]);
+  sortedSample.sort((a, b) => a - b);
+  const bgFloor = sortedSample[Math.floor(sortedSample.length * 0.35)] ?? minLum;
+  const fgCeiling = Math.max(bgFloor + 45, maxLum);
+
+  let cropStartX = 0;
+  let cropEndX = sw;
+
+  // Tightly trim dark left/right borders and detect isolated leading '¤' currency symbol
+  const colMax = new Float32Array(sw);
+  const fgThreshold = bgFloor + (fgCeiling - bgFloor) * 0.28;
+  for (let x = 0; x < sw; x++) {
+    let m = 0;
+    for (let y = 0; y < sh; y++) {
+      const v = lum[y * sw + x];
+      if (v > m) m = v;
+    }
+    colMax[x] = m;
+  }
+
+  // Find connected horizontal ink runs
+  const runs: { x0: number; x1: number }[] = [];
+  let inRun = false;
+  let runStart = 0;
+  for (let x = 0; x < sw; x++) {
+    if (colMax[x] >= fgThreshold) {
+      if (!inRun) {
+        inRun = true;
+        runStart = x;
+      }
+    } else if (inRun) {
+      runs.push({ x0: runStart, x1: x - 1 });
+      inRun = false;
+    }
+  }
+  if (inRun) runs.push({ x0: runStart, x1: sw - 1 });
+
+  if (runs.length > 0) {
+    // Coalesce runs separated by <= 2px (e.g. inside digits or commas)
+    const coalesced: { x0: number; x1: number }[] = [runs[0]];
+    for (let i = 1; i < runs.length; i++) {
+      const prev = coalesced[coalesced.length - 1];
+      if (runs[i].x0 - prev.x1 <= 2) {
+        prev.x1 = runs[i].x1;
+      } else {
+        coalesced.push(runs[i]);
+      }
+    }
+
+    cropStartX = Math.max(0, coalesced[0].x0 - 2);
+    cropEndX = Math.min(sw, coalesced[coalesced.length - 1].x1 + 3);
+
+    // If trimming currency glyph: drop leading narrow cluster (~¤ width <= sh * 1.15)
+    // whenever followed by a clear space gap (>= max(3, sh * 0.24)) before the main number
+    if (trimLeadingIcon && coalesced.length >= 2) {
+      const first = coalesced[0];
+      const second = coalesced[1];
+      const firstW = first.x1 - first.x0 + 1;
+      const gap = second.x0 - first.x1 - 1;
+      const tailW = coalesced[coalesced.length - 1].x1 - second.x0 + 1;
+      if (firstW <= sh * 1.15 && gap >= Math.max(3, sh * 0.22) && tailW >= sh * 1.8) {
+        cropStartX = Math.max(0, second.x0 - 2);
+      }
+    }
+  }
+
+  const effectiveW = Math.max(4, cropEndX - cropStartX);
+  const rawCrop = document.createElement('canvas');
+  rawCrop.width = effectiveW;
+  rawCrop.height = sh;
+  const rawCtx = rawCrop.getContext('2d');
+  if (!rawCtx) return null;
+
+  const outData = rawCtx.createImageData(effectiveW, sh);
+  const out = outData.data;
+  const range = Math.max(40, fgCeiling - bgFloor - 12);
+
+  for (let y = 0; y < sh; y++) {
+    for (let x = 0; x < effectiveW; x++) {
+      const srcX = cropStartX + x;
+      const v = lum[y * sw + srcX];
+      const norm = Math.max(0, Math.min(1, (v - (bgFloor + 10)) / range));
+      // Smooth contrast preserving crisp openings on '6', '8', '9', '4'
+      const inv = Math.round((1 - norm) * 255);
+      const dstIdx = (y * effectiveW + x) * 4;
+      out[dstIdx] = inv;
+      out[dstIdx + 1] = inv;
+      out[dstIdx + 2] = inv;
+      out[dstIdx + 3] = 255;
+    }
+  }
+  rawCtx.putImageData(outData, 0, 0);
+
+  // Upscale cleanly onto padded white canvas for LSTM precision
+  const pad = 28;
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = Math.round(effectiveW * scale) + pad * 2;
+  outCanvas.height = Math.round(sh * scale) + pad * 2;
+  const outCtx = outCanvas.getContext('2d');
+  if (!outCtx) return null;
+
+  outCtx.fillStyle = '#ffffff';
+  outCtx.fillRect(0, 0, outCanvas.width, outCanvas.height);
+  outCtx.imageSmoothingEnabled = true;
+  outCtx.imageSmoothingQuality = 'high';
+  outCtx.drawImage(
+    rawCrop,
+    0,
+    0,
+    effectiveW,
+    sh,
+    pad,
+    pad,
+    Math.round(effectiveW * scale),
+    Math.round(sh * scale)
+  );
+
+  return outCanvas;
+}
+
+/**
+ * Validates and scores an OCR string representing an aUEC reward figure.
+ */
+function parseRewardCandidate(raw: string): { value: number; isGrouped: boolean } | null {
+  const text = (raw || '').trim();
+  if (!text) return null;
+
+  // Prefer proper thousand-separated format like "1,268,250" or "745,250"
+  const groupedMatch = text.match(/([1-9][0-9]{0,2}(?:,[0-9]{3})+)/);
+  if (groupedMatch && groupedMatch[1]) {
+    const val = parseInt(groupedMatch[1].replace(/,/g, ''), 10);
+    if (!isNaN(val) && val >= 500) {
+      return { value: val, isGrouped: true };
+    }
+  }
+
+  // Secondary: period-separated or noisy comma format (e.g. "1.268.250")
+  const dotGroupedMatch = text.match(/([1-9][0-9]{0,2}(?:\.[0-9]{3})+)/);
+  if (dotGroupedMatch && dotGroupedMatch[1]) {
+    const val = parseInt(dotGroupedMatch[1].replace(/\./g, ''), 10);
+    if (!isNaN(val) && val >= 500) {
+      return { value: val, isGrouped: true };
+    }
+  }
+
+  // Fallback raw digits >= 500
+  const digits = text.replace(/[^0-9]/g, '');
+  if (digits.length >= 4 && digits.length <= 9) {
+    const val = parseInt(digits, 10);
+    if (!isNaN(val) && val >= 500) {
+      return { value: val, isGrouped: false };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Dedicated Pass-2 High-Resolution Reward Extractor:
+ * Spatially anchors onto the top-right Reward row, crops from the unbloated sourceCanvas at 4x scale,
+ * strips the '¤' glyph cleanly via gap analysis, and reads strictly with numeric whitelist.
+ */
+async function extractRewardFromHeaderROI(
+  worker: Worker,
+  sourceCanvas: HTMLCanvasElement,
+  lines: OcrLineBox[],
+  imgW: number,
+  imgH: number
+): Promise<number | null> {
+  if (!sourceCanvas.width || !sourceCanvas.height) return null;
+
+  // 1. Locate the "Reward" label line in the upper half of the contract header
+  const headerLines = lines.filter((l) => l.bbox.y0 < imgH * 0.4 && l.bbox.x0 > imgW * 0.35);
+  const rewardLabel = headerLines.find((l) => /\b(?:reward|payout)\b/i.test(l.text));
+
+  let candidateBox: { sx: number; sy: number; sw: number; sh: number } | null = null;
+
+  if (rewardLabel) {
+    const ryCenter = (rewardLabel.bbox.y0 + rewardLabel.bbox.y1) / 2;
+    const rHeight = Math.max(14, rewardLabel.bbox.y1 - rewardLabel.bbox.y0);
+
+    // Look for an already-detected bbox to the right on the same horizontal baseline
+    const rightSibling = headerLines.find((l) => {
+      if (l === rewardLabel) return false;
+      const lyCenter = (l.bbox.y0 + l.bbox.y1) / 2;
+      return (
+        l.bbox.x0 > rewardLabel.bbox.x0 + 40 &&
+        Math.abs(lyCenter - ryCenter) <= rHeight * 1.4 &&
+        /[0-9]/.test(l.text)
+      );
+    });
+
+    if (rightSibling) {
+      const padX = Math.round(rHeight * 0.8);
+      const padY = Math.round(rHeight * 0.45);
+      const sx = Math.max(0, Math.floor(rightSibling.bbox.x0 - padX));
+      const sy = Math.max(0, Math.floor(rightSibling.bbox.y0 - padY));
+      const ex = Math.min(imgW, Math.ceil(rightSibling.bbox.x1 + padX));
+      const ey = Math.min(imgH, Math.ceil(rightSibling.bbox.y1 + padY));
+      candidateBox = { sx, sy, sw: ex - sx, sh: ey - sy };
+    } else {
+      // Even if Pass 1 swallowed or missed the right value bbox, scan the right end of Reward's row!
+      const sx = Math.min(imgW - 40, Math.max(Math.floor(rewardLabel.bbox.x0 + imgW * 0.14), Math.floor(imgW * 0.72)));
+      const padY = Math.round(rHeight * 0.55);
+      const sy = Math.max(0, Math.floor(rewardLabel.bbox.y0 - padY));
+      const ey = Math.min(imgH, Math.ceil(rewardLabel.bbox.y1 + padY));
+      candidateBox = { sx, sy, sw: imgW - sx - 4, sh: ey - sy };
+    }
+  } else {
+    // Fallback: look for any top-right header numeric line with comma formatting
+    const numericHeader = headerLines.find((l) => l.bbox.x0 > imgW * 0.7 && /[0-9]{3}/.test(l.text));
+    if (numericHeader) {
+      const h = Math.max(14, numericHeader.bbox.y1 - numericHeader.bbox.y0);
+      const padX = Math.round(h * 0.9);
+      const padY = Math.round(h * 0.45);
+      const sx = Math.max(0, Math.floor(numericHeader.bbox.x0 - padX));
+      const sy = Math.max(0, Math.floor(numericHeader.bbox.y0 - padY));
+      const ex = Math.min(imgW, Math.ceil(numericHeader.bbox.x1 + padX));
+      const ey = Math.min(imgH, Math.ceil(numericHeader.bbox.y1 + padY));
+      candidateBox = { sx, sy, sw: ex - sx, sh: ey - sy };
+    }
+  }
+
+  if (!candidateBox || candidateBox.sw < 20 || candidateBox.sh < 8) return null;
+
+  try {
+    await worker.setParameters({
+      tessedit_pageseg_mode: PSM.SINGLE_LINE,
+      tessedit_char_whitelist: '0123456789,.',
+    });
+
+    const scale = candidateBox.sh < 28 ? 4 : 3;
+    const candidates: { value: number; isGrouped: boolean; confidence: number; isTrimmed: boolean }[] = [];
+
+    // Try gap-trimmed crop (removes '¤' icon cleanly so it never turns into a digit or clips leading '1')
+    const trimmedCanvas = renderCleanGrayCrop(
+      sourceCanvas,
+      candidateBox.sx,
+      candidateBox.sy,
+      candidateBox.sw,
+      candidateBox.sh,
+      scale,
+      true
+    );
+    if (trimmedCanvas) {
+      const resTrimmed = await worker.recognize(trimmedCanvas);
+      const parsed = parseRewardCandidate(resTrimmed.data.text || '');
+      if (parsed) {
+        candidates.push({
+          ...parsed,
+          confidence: typeof resTrimmed.data.confidence === 'number' ? resTrimmed.data.confidence : 0,
+          isTrimmed: true,
+        });
+      }
+      trimmedCanvas.width = 0;
+      trimmedCanvas.height = 0;
+    }
+
+    // If trimmed didn't yield a clean grouped result, also test full untrimmed crop
+    if (!candidates.some((c) => c.isGrouped && c.confidence >= 82)) {
+      const fullCanvas = renderCleanGrayCrop(
+        sourceCanvas,
+        candidateBox.sx,
+        candidateBox.sy,
+        candidateBox.sw,
+        candidateBox.sh,
+        scale,
+        false
+      );
+      if (fullCanvas) {
+        const resFull = await worker.recognize(fullCanvas);
+        const parsed = parseRewardCandidate(resFull.data.text || '');
+        if (parsed) {
+          candidates.push({
+            ...parsed,
+            confidence: typeof resFull.data.confidence === 'number' ? resFull.data.confidence : 0,
+            isTrimmed: false,
+          });
+        }
+        fullCanvas.width = 0;
+        fullCanvas.height = 0;
+      }
+    }
+
+    if (candidates.length === 0) return null;
+
+    // Prefer trimmed crop + proper comma grouping + highest confidence
+    candidates.sort((a, b) => {
+      if (a.isGrouped !== b.isGrouped) return a.isGrouped ? -1 : 1;
+      if (a.isTrimmed !== b.isTrimmed) return a.isTrimmed ? -1 : 1;
+      return b.confidence - a.confidence;
+    });
+
+    return candidates[0].value;
+  } catch (err) {
+    console.warn('Header Reward ROI extraction failed:', err);
+    return null;
+  } finally {
+    await worker.setParameters({
+      tessedit_pageseg_mode: PSM.SPARSE_TEXT,
+      tessedit_char_whitelist: '',
+    });
+  }
+}
+
+/**
+ * Pass 2: Re-scan objective/SCU line crops from unbloated sourceCanvas at 3x scale
+ * using clean grayscale stretch + SINGLE_LINE to eliminate 0/49 -> 749 and 6/8 mangles.
+ */
+async function refineNumericLines(
+  worker: Worker,
+  sourceCanvas: HTMLCanvasElement,
+  lines: OcrLineBox[],
+  onProgress?: (progress: number, status: string) => void
+): Promise<OcrLineBox[]> {
+  if (!sourceCanvas.width || !sourceCanvas.height || lines.length === 0) return lines;
+
+  const targetIndices: number[] = [];
+  lines.forEach((line, idx) => {
+    const isObjectiveCandidate =
+      /(?:deliver|collect|scu|5cu)/i.test(line.text) &&
+      (line.confidence < 92 || /7[0-9]{2}|5CU|[OolI]{2,}/.test(line.text));
+    if (isObjectiveCandidate && targetIndices.length < 4) {
+      targetIndices.push(idx);
+    }
+  });
+
+  if (targetIndices.length === 0) return lines;
+
+  onProgress?.(82, `Refining ${targetIndices.length} numeric objective line(s) at 3x resolution...`);
+
+  const updatedLines = [...lines];
+
+  try {
+    await worker.setParameters({
+      tessedit_pageseg_mode: PSM.SINGLE_LINE,
+      tessedit_char_whitelist:
+        '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz/|.,&-:\' ',
+    });
+
+    for (const idx of targetIndices) {
+      const target = updatedLines[idx];
+      const padX = 14;
+      const padY = 8;
+      const sx = Math.max(0, Math.floor(target.bbox.x0 - padX));
+      const sy = Math.max(0, Math.floor(target.bbox.y0 - padY));
+      const sw = Math.min(sourceCanvas.width - sx, Math.ceil(target.bbox.x1 - target.bbox.x0 + padX * 2));
+      const sh = Math.min(sourceCanvas.height - sy, Math.ceil(target.bbox.y1 - target.bbox.y0 + padY * 2));
+
+      const cropCanvas = renderCleanGrayCrop(sourceCanvas, sx, sy, sw, sh, 3, false);
+      if (!cropCanvas) continue;
+
+      const res = await worker.recognize(cropCanvas);
+      const refinedText = (res.data.text || '').trim().replace(/\n+/g, ' ');
+      const refinedConf = typeof res.data.confidence === 'number' ? res.data.confidence : 0;
+
+      cropCanvas.width = 0;
+      cropCanvas.height = 0;
+
+      if (refinedText.length >= 4 && refinedConf >= target.confidence - 5) {
+        updatedLines[idx] = {
+          ...target,
+          text: refinedText,
+          confidence: Math.max(target.confidence, refinedConf),
+        };
+      }
+    }
+  } catch (err) {
+    console.warn('Pass-2 numeric refinement skipped:', err);
+  } finally {
+    await worker.setParameters({
+      tessedit_pageseg_mode: PSM.SPARSE_TEXT,
+      tessedit_char_whitelist: '',
+    });
+  }
+
+  return updatedLines;
+}
+
+/**
  * Background-Threaded Client-Side OCR Execution:
- * Runs 100% in a dedicated Web Worker off the main thread with zero frame-drops.
+ * Runs 100% locally in a dedicated Web Worker with zero network API calls.
  */
 export async function runClientSideOCR(
   imageSource: File | string,
@@ -164,44 +805,122 @@ export async function runClientSideOCR(
 ): Promise<ParsedContractOCR> {
   const startTime = performance.now();
 
-  const processedImage = await preprocessImageForSpeed(imageSource, onProgress);
+  const preprocessed = await preprocessImageForSpeed(imageSource, onProgress);
 
-  onProgress?.(20, 'Dispatching image to background worker thread...');
+  onProgress?.(20, 'Dispatching enhanced image to local OCR worker...');
   const worker = await getBackgroundWorker(onProgress);
 
-  onProgress?.(30, 'Scanning text glyphs in background thread...');
-  const ret = await worker.recognize(processedImage);
-  const rawText = ret.data.text || '';
+  await worker.setParameters({
+    tessedit_pageseg_mode: PSM.SPARSE_TEXT,
+    preserve_interword_spaces: '1',
+    user_defined_dpi: '150',
+    tessedit_char_whitelist: '',
+  });
 
-  onProgress?.(95, 'Partitioning sections and parsing contract fields...');
-  const parsedData = parseStarCitizenData(rawText);
+  onProgress?.(28, 'Pass 1: Scanning mobiGlas layout & bounding boxes...');
+  const ret = await worker.recognize(preprocessed.dataUrl, {}, { text: true, blocks: true });
+  const rawFallback = ret.data.text || '';
+
+  let lines = extractLinesFromBlocks(ret.data.blocks);
+
+  onProgress?.(78, 'Pass 2: Precision 4x extraction of aUEC reward & SCU quantities...');
+  const roiReward = await extractRewardFromHeaderROI(
+    worker,
+    preprocessed.sourceCanvas,
+    lines,
+    preprocessed.width,
+    preprocessed.height
+  );
+
+  lines = await refineNumericLines(worker, preprocessed.sourceCanvas, lines, onProgress);
+
+  // Release both full-resolution OCR canvas backing buffers immediately
+  preprocessed.canvas.width = 0;
+  preprocessed.canvas.height = 0;
+  preprocessed.sourceCanvas.width = 0;
+  preprocessed.sourceCanvas.height = 0;
+
+  onProgress?.(92, 'Partitioning columns & fuzzy-matching VerseGuide locations...');
+  const spatialText = buildSpatiallyPartitionedText(
+    lines,
+    preprocessed.width,
+    preprocessed.height,
+    rawFallback
+  );
+
+  const avgConfidence =
+    lines.length > 0
+      ? Math.round(lines.reduce((s, l) => s + l.confidence, 0) / lines.length)
+      : Math.round(ret.data.confidence || 0);
+
+  const parsedData = parseStarCitizenData(spatialText, avgConfidence, roiReward ?? undefined);
 
   const durationSec = ((performance.now() - startTime) / 1000).toFixed(2);
-  onProgress?.(100, `Scan complete in ${durationSec}s!`);
+  onProgress?.(100, `Scan complete in ${durationSec}s (${parsedData.confidence}% confidence)`);
 
   return parsedData;
 }
 
 // =========================================================================
-// HELPER NORMALIZERS & MATCHERS
+// FUZZY STRING MATCHERS & TELEMETRY NORMALIZERS
 // =========================================================================
+
+function levenshteinDistance(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+
+  let prev = new Array<number>(n + 1);
+  let curr = new Array<number>(n + 1);
+  for (let j = 0; j <= n; j++) prev[j] = j;
+
+  for (let i = 1; i <= m; i++) {
+    curr[0] = i;
+    const ca = a.charCodeAt(i - 1);
+    for (let j = 1; j <= n; j++) {
+      const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    const tmp = prev;
+    prev = curr;
+    curr = tmp;
+  }
+  return prev[n];
+}
+
+function similarityScore(a: string, b: string): number {
+  const maxLen = Math.max(a.length, b.length);
+  if (maxLen === 0) return 1;
+  if (Math.abs(a.length - b.length) / maxLen > 0.45) return 0;
+  return 1 - levenshteinDistance(a, b) / maxLen;
+}
+
+function normalizeOcrAlpha(str: string): string {
+  return str
+    .toLowerCase()
+    .replace(/['’`]/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 function cleanScuNumber(raw: string, locName?: string, fullContext?: string): number {
   if (!raw) return 0;
-  // If raw string has a slash '0/49' -> isolate right side
+  // Isolate right side of '0/49' or '0|49'
   if (raw.includes('/') || raw.includes('\\') || raw.includes('|')) {
     const parts = raw.split(/[\/\\|]/);
     raw = parts[parts.length - 1];
   }
   const digits = raw
-    .replace(/[O]/g, '0')
-    .replace(/[lI]/g, '1')
+    .replace(/[Oo]/g, '0')
+    .replace(/[lI|]/g, '1')
+    .replace(/[Zz]/g, '2')
+    .replace(/[Ss]/g, '5')
     .replace(/[^0-9]/g, '');
   let val = parseInt(digits, 10);
   if (isNaN(val)) return 0;
 
-  // Star Citizen mobiGlas OCR artifact: '0/' glyph recognized as '7'
-  // e.g. 748 -> 48/49; 744 -> 44; 719 -> 19; 7281 -> 281
+  // Star Citizen mobiGlas OCR artifact: '0/' glyph recognized as leading '7' or '17'
   if (val >= 710 && val <= 799) {
     val = val - 700;
   } else if (val >= 7100 && val <= 7999) {
@@ -219,64 +938,114 @@ function cleanScuNumber(raw: string, locName?: string, fullContext?: string): nu
 }
 
 function resolveCommodityName(text: string): string {
-  const clean = text.trim().toLowerCase();
-  for (const c of COMMODITIES_LIST) {
-    if (c.toLowerCase() === clean || clean.includes(c.toLowerCase()) || c.toLowerCase().includes(clean)) {
-      return c;
+  const clean = normalizeOcrAlpha(text);
+  if (!clean) return 'Carbon';
+
+  // Common Star Citizen commodity OCR confusions
+  if (clean === 'wasts' || clean === 'vvaste' || clean === 'wa5te') return 'Waste';
+  if (clean === 'carban' || clean === 'carb0n') return 'Carbon';
+
+  // 1. Exact or substring match
+  for (const item of COMMODITY_ENTRIES) {
+    if (item.lower === clean || clean.includes(item.lower) || (clean.length >= 4 && item.lower.includes(clean))) {
+      return item.name;
     }
   }
-  // Common OCR typo e.g. "Wasts" -> "Waste"
-  if (clean === 'wasts') return 'Waste';
-  return text.charAt(0).toUpperCase() + text.slice(1).toLowerCase();
+
+  // 2. Fuzzy Levenshtein match (catches "Tltanium", "Medlcal Supplles", "Agricium", etc.)
+  let bestMatch: string | null = null;
+  let bestScore = 0;
+  for (const item of COMMODITY_ENTRIES) {
+    const score = similarityScore(clean, item.lower);
+    if (score > bestScore) {
+      bestScore = score;
+      bestMatch = item.name;
+    }
+  }
+  if (bestMatch && bestScore >= 0.72) {
+    return bestMatch;
+  }
+
+  return text.trim().charAt(0).toUpperCase() + text.trim().slice(1).toLowerCase();
 }
 
-function resolveLocationName(text: string, knownLocations: string[]): string | null {
+function resolveLocationName(text: string): { name: string | null; matchedKnown: boolean } {
   let clean = text.trim();
-  if (!clean) return null;
+  if (!clean) return { name: null, matchedKnown: false };
 
-  // Strip prefix words like "Freight elevator at", "Freight elevator", "at "
+  // Strip prefix noise ("Freight elevator at", "Distribution center at", symbols)
   clean = clean
-    .replace(/^[-\s*•◇<>]*(?:freight\s+elevator\s+at|freight\s+elevator|elevator\s+at)\s+/i, '')
+    .replace(
+      /^[-\s*•◇<>©]*(?:freight\s+elevator\s+at|freight\s+elevator|elevator\s+at)\s+/i,
+      ''
+    )
     .trim();
 
-  // If clean is just generic words, ignore
-  if (/^(?:freight\s*elevator|elevator|station|outpost|depot)$/i.test(clean)) {
-    return null;
+  // Filter known Star Citizen in-game placeholder strings ("Location1Address") & non-location labels
+  if (
+    /^(?:freight\s*elevator|elevator|station|outpost|depot)$/i.test(clean) ||
+    /^location\s*\d*\s*address$/i.test(clean)
+  ) {
+    return { name: null, matchedKnown: false };
   }
 
-  const lower = clean.toLowerCase();
-  const sortedKnown = [...knownLocations].sort((a, b) => b.length - a.length);
+  const lower = normalizeOcrAlpha(clean);
 
-  for (const known of sortedKnown) {
-    if (lower.includes(known.toLowerCase())) {
-      return known;
+  // 1. Direct substring match against full VerseGuide location catalog (longest first)
+  for (const loc of SORTED_LOCATION_ENTRIES) {
+    if (lower.includes(loc.lower)) {
+      return { name: loc.name, matchedKnown: true };
     }
   }
 
-  // Strip trailing system / orbital descriptors (e.g. "at the L2 Lagrange of Pyro V", "above Pyro VI")
+  // Strip trailing orbital/planetary descriptors ("at the L2 Lagrange of Pyro V", "above Pyro VI")
   const stripped = clean
-    .replace(/\s+\b(?:above|at|in|near)\b\s+.*$/i, '')
+    .replace(/\s+\b(?:above|at|in|near|on)\b\s+.*$/i, '')
     .replace(/\s+at\s+the\s+.*$/i, '')
     .trim();
 
-  if (stripped.length > 2 && !/^(?:freight\s*elevator|elevator)$/i.test(stripped)) {
-    for (const known of sortedKnown) {
-      if (stripped.toLowerCase().includes(known.toLowerCase())) {
-        return known;
-      }
-    }
-    // Only check reverse inclusion if stripped is substantial and not a generic word
-    if (stripped.length >= 6 && !stripped.toLowerCase().includes('freight')) {
-      for (const known of sortedKnown) {
-        if (known.toLowerCase().includes(stripped.toLowerCase())) {
-          return known;
-        }
-      }
-    }
-    return stripped;
+  if (
+    stripped.length <= 2 ||
+    /^(?:freight\s*elevator|elevator)$/i.test(stripped) ||
+    /^location\s*\d*\s*address$/i.test(stripped)
+  ) {
+    return { name: null, matchedKnown: false };
   }
 
-  return null;
+  const strippedLower = normalizeOcrAlpha(stripped);
+
+  // 2. Substring or substantial reverse-inclusion match
+  for (const loc of SORTED_LOCATION_ENTRIES) {
+    if (strippedLower.includes(loc.lower)) {
+      return { name: loc.name, matchedKnown: true };
+    }
+  }
+
+  if (strippedLower.length >= 6 && !strippedLower.includes('freight')) {
+    for (const loc of SORTED_LOCATION_ENTRIES) {
+      if (loc.lower.includes(strippedLower)) {
+        return { name: loc.name, matchedKnown: true };
+      }
+    }
+  }
+
+  // 3. Fuzzy Levenshtein match against all Stanton / Pyro / Nyx locations
+  let bestLoc: string | null = null;
+  let bestScore = 0;
+  for (const loc of SORTED_LOCATION_ENTRIES) {
+    const score = similarityScore(strippedLower, loc.lower);
+    if (score > bestScore) {
+      bestScore = score;
+      bestLoc = loc.name;
+    }
+  }
+
+  const minThreshold = strippedLower.length <= 6 ? 0.78 : 0.7;
+  if (bestLoc && bestScore >= minThreshold) {
+    return { name: bestLoc, matchedKnown: true };
+  }
+
+  return { name: stripped, matchedKnown: false };
 }
 
 /**
@@ -285,36 +1054,41 @@ function resolveLocationName(text: string, knownLocations: string[]): string | n
  * - Single-hop (1 Pickup -> 1 Destination)
  * - Multi-pickup Collection (e.g. Starlight, Gaslight, Orbituary -> Ruin Station)
  * - Multi-destination Distribution (e.g. Ruin Station -> Gaslight, Rod's, Dudley & Daughters)
+ * - Multi-commodity manifests
  */
-export function parseStarCitizenData(rawText: string): ParsedContractOCR {
-  // Normalize smart quotes, backticks, and carriage returns
+export function parseStarCitizenData(
+  rawText: string,
+  ocrConfidence = 0,
+  verifiedRewardOverride?: number
+): ParsedContractOCR {
+  // Strip Star Citizen rank threshold bar "[50/200/250/500/1000/2000/4000]" so it never pollutes numbers
   const normText = rawText
-    .replace(/[‘’\`]/g, "'")
-    .replace(/\r/g, ' ');
-
-  const knownLocations = LOCATIONS_LIST.map((l) => l.name);
+    .replace(/[‘’`]/g, "'")
+    .replace(/\r/g, ' ')
+    .replace(/\[\s*\d+(?:\s*\/\s*\d+){2,}\s*\]?/g, ' ');
+  const warnings: string[] = [];
+  let matchedLocationsCount = 0;
 
   // =========================================================================
-  // 1. CORE TELEMETRY: CONTRACT NAME & REWARD
+  // 1. CORE TELEMETRY: CONTRACT NAME, REWARD, MAX CRATE SIZE
   // =========================================================================
-  let name = 'Member | Stellar Medium Haul';
-  const lines = normText.split('\n').map((l) => l.trim()).filter(Boolean);
+  let name = '';
+  const lines = normText
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
 
   for (const line of lines) {
     if (
       line.includes('|') &&
-      (line.toLowerCase().includes('haul') ||
-        line.toLowerCase().includes('cargo') ||
-        line.toLowerCase().includes('freight') ||
-        line.toLowerCase().includes('to') ||
-        line.toLowerCase().includes('from'))
+      /\b(?:haul|cargo|freight|supply|delivery|to|from)\b/i.test(line)
     ) {
       let cleanLine = line.replace(/^[^\w|]+/, '').trim();
-      // Strip trailing "Reward = 745.250" or currency tokens that Tesseract read on the same horizontal line
       cleanLine = cleanLine.replace(/\s*(?:Reward|Payout|¤|aUEC|=)\s*[:=]?\s*.*$/i, '').trim();
 
-      // Strip OCR prefix noise before Member/Junior/Senior/Master
-      const keywordIdx = cleanLine.search(/\b(?:Member|Junior|Senior|Master|Stellar|Haul)\b/i);
+      const keywordIdx = cleanLine.search(
+        /\b(?:Rookie|Junior|Member|Experienced|Senior|Master|Stellar|Local|Planetary|Interstellar|Haul)\b/i
+      );
       if (keywordIdx > 0) {
         cleanLine = cleanLine.substring(keywordIdx).trim();
       }
@@ -326,32 +1100,46 @@ export function parseStarCitizenData(rawText: string): ParsedContractOCR {
     }
   }
 
-  // Handle station continuation if line was broken across columns (e.g., "from Ruin" -> "from Ruin Station")
+  if (!name) {
+    name = 'Hauling Contract';
+    warnings.push('Contract rank/title header was unclear — please verify Contract Name.');
+  }
+
   if (name.endsWith('from Ruin') || name.endsWith('to Ruin')) {
     name += ' Station';
   }
 
-  // REWARD: Extract numerical payout
-  let payout = 745250;
-  const rewardMatch =
-    normText.match(/(?:Reward|Payout|¤|aUEC)\s*[:=]?\s*(?:[1lI|¤]\s+)?([0-9]{1,3}(?:,[0-9]{3})+)/i) ||
-    normText.match(/(?:Reward|Payout|¤|aUEC)\s*[:=]?\s*([0-9OlI,\.\s]{4,14})/i) ||
-    normText.match(/([0-9]{2,3}[,][0-9]{3}[,0-9]*)/);
+  // REWARD: Extract numerical payout (never strip leading '1', always support 1-digit millions e.g. 1,268,250)
+  let payout = 0;
+  if (verifiedRewardOverride && verifiedRewardOverride >= 500) {
+    payout = verifiedRewardOverride;
+  } else {
+    const rewardMatch =
+      normText.match(
+        /(?:Reward|Payout|¤|aUEC)\s*[:=]?\s*(?:[¤oO°*©@]\s*)?([1-9][0-9]{0,2}(?:[,\.][0-9]{3})+)/i
+      ) ||
+      normText.match(/(?:Reward|Payout|¤|aUEC)\s*[:=]?\s*(?:[¤oO°*©@]\s*)?([0-9,\.]{4,12})/i) ||
+      normText.match(/\b([1-9][0-9]{0,2}(?:,[0-9]{3})+)\b/);
 
-  if (rewardMatch && rewardMatch[1]) {
-    const cleanedNum = rewardMatch[1]
-      .replace(/[O]/g, '0')
-      .replace(/[lI]/g, '1')
-      .replace(/[^0-9]/g, '');
-    const num = parseInt(cleanedNum, 10);
-    if (!isNaN(num) && num >= 1000) {
-      payout = num;
+    if (rewardMatch && rewardMatch[1]) {
+      const cleanedNum = rewardMatch[1]
+        .replace(/[Oo]/g, '0')
+        .replace(/[lI]/g, '1')
+        .replace(/[^0-9]/g, '');
+      const num = parseInt(cleanedNum, 10);
+      if (!isNaN(num) && num >= 500) {
+        payout = num;
+      }
     }
+  }
+
+  if (payout === 0) {
+    warnings.push('Could not read contract payout (aUEC) — please enter manually.');
   }
 
   // MAX SCU CRATE: e.g. "(8 SCU or smaller)"
   let maxBox = 8;
-  const maxBoxMatch = normText.match(/\(?\s*([0-9]{1,2})\s*SCU\s*(?:or\s*smaller)?\s*\)?/i);
+  const maxBoxMatch = normText.match(/\(?\s*([0-9]{1,2})\s*(?:SCU|5CU)\s*(?:or\s*smaller)?\s*\)?/i);
   if (maxBoxMatch && maxBoxMatch[1]) {
     const val = parseInt(maxBoxMatch[1], 10);
     if ([1, 2, 4, 8, 16, 24, 32].includes(val)) {
@@ -361,10 +1149,12 @@ export function parseStarCitizenData(rawText: string): ParsedContractOCR {
 
   // PRIMARY COMMODITY DETECTION
   let primaryCommodity = 'Carbon';
-  const commMatch = normText.match(/(?:Deliver|Collect)\s+(?:0\/[0-9]+\s*SCU\s+of\s+)?([A-Za-z0-9'\-]+)\s+(?:to|from)/i);
+  const commMatch = normText.match(
+    /(?:Deliver|Collect)\s+(?:[0-9OolI]+\s*[\/\\|]\s*[0-9OolI]+\s*(?:SCU|5CU)\s+of\s+)?([A-Za-z0-9'\-]+(?:\s+[A-Za-z0-9'\-]+)?)\s+(?:to|from)\b/i
+  );
   if (commMatch && commMatch[1] && commMatch[1].toUpperCase() !== 'SCU') {
     primaryCommodity = resolveCommodityName(commMatch[1]);
-  } else if (normText.toLowerCase().includes('waste')) {
+  } else if (/\b(?:waste|wasts)\b/i.test(normText)) {
     primaryCommodity = 'Waste';
   }
 
@@ -374,39 +1164,51 @@ export function parseStarCitizenData(rawText: string): ParsedContractOCR {
   const leftPanelDropoffs: string[] = [];
   const leftPanelPickups: string[] = [];
 
-  const dropOffBlockMatch = normText.match(/DROP\s*OFF\s*LOCATIONS\s*(?:\([^)]*\))?([\s\S]*?)(?:PRIMARY\s+OBJECTIVES|Reputation|And\s+don't|$)/i);
+  const dropOffBlockMatch = normText.match(
+    /DROP\s*OFF\s*LOCATIONS\s*(?:\([^)]*\))?([\s\S]*?)(?:PICK\s*UP\s*LOCATIONS|PRIMARY\s+OBJECTIVES|Reputation|And\s+don't|$)/i
+  );
   if (dropOffBlockMatch && dropOffBlockMatch[1]) {
     const block = dropOffBlockMatch[1];
-    const freightMatches = block.matchAll(/(?:Freight\s+elevator\s+at\s+)([A-Za-z0-9'\s\-]+?)(?:\s+\b(?:at\s+the|at|above|in)\b|\.|\n|$)/gi);
+    const freightMatches = block.matchAll(
+      /(?:Freight\s+elevator\s+at\s+)([A-Za-z0-9'\s\-&]+?)(?:\s+\b(?:at\s+the|at|above|in|near)\b|\.|\n|$)/gi
+    );
     for (const m of freightMatches) {
-      const resolved = resolveLocationName(m[1], knownLocations);
-      if (resolved && !leftPanelDropoffs.includes(resolved)) {
-        leftPanelDropoffs.push(resolved);
+      const resolved = resolveLocationName(m[1]);
+      if (resolved.name) {
+        if (resolved.matchedKnown) matchedLocationsCount++;
+        if (!leftPanelDropoffs.includes(resolved.name)) {
+          leftPanelDropoffs.push(resolved.name);
+        }
       }
     }
   }
 
-  const pickUpBlockMatch = normText.match(/PICK\s*UP\s*LOCATIONS\s*(?:\([^)]*\))?([\s\S]*?)(?:PRIMARY\s+OBJECTIVES|Reputation|And\s+don't|$)/i);
+  const pickUpBlockMatch = normText.match(
+    /PICK\s*UP\s*LOCATIONS\s*(?:\([^)]*\))?([\s\S]*?)(?:DROP\s*OFF\s*LOCATIONS|PRIMARY\s+OBJECTIVES|Reputation|And\s+don't|$)/i
+  );
   if (pickUpBlockMatch && pickUpBlockMatch[1]) {
     const block = pickUpBlockMatch[1];
-    const freightMatches = block.matchAll(/(?:Freight\s+elevator\s+at\s+)([A-Za-z0-9'\s\-]+?)(?:\s+\b(?:at\s+the|at|above|in)\b|\.|\n|$)/gi);
+    const freightMatches = block.matchAll(
+      /(?:Freight\s+elevator\s+at\s+)([A-Za-z0-9'\s\-&]+?)(?:\s+\b(?:at\s+the|at|above|in|near)\b|\.|\n|$)/gi
+    );
     for (const m of freightMatches) {
-      const resolved = resolveLocationName(m[1], knownLocations);
-      if (resolved && !leftPanelPickups.includes(resolved)) {
-        leftPanelPickups.push(resolved);
+      const resolved = resolveLocationName(m[1]);
+      if (resolved.name) {
+        if (resolved.matchedKnown) matchedLocationsCount++;
+        if (!leftPanelPickups.includes(resolved.name)) {
+          leftPanelPickups.push(resolved.name);
+        }
       }
     }
   }
 
   // =========================================================================
   // 3. OBJECTIVES BLOCK: DELIVERIES / DESTINATIONS
-  // Match every structured delivery line:
-  // "Deliver [Current]/[Target] SCU of [Commodity] to [Location]"
   // =========================================================================
   const rawDestinations: { location: string; commodity: string; scu: number }[] = [];
 
   const deliverRegex =
-    /[◇<>•*©o\s-]*Deliver\s+(?:[0-9OolI]+\s*[\/\\\|]\s*)?([0-9OolI]+)\s*(?:SCU|5CU)?\s*(?:of\s+([A-Za-z0-9'\-]+))?\s+to\s+([^\n\.\,]+?)(?:\s+\b(?:at\s+the|at|above|in)\b|\.|\n|$)/gi;
+    /[◇<>•*©o\s-]*Deliver\s+(?:[0-9OolI]+\s*[\/\\|]\s*)?([0-9OolI]+)\s*(?:SCU|5CU)?\s*(?:of\s+([A-Za-z0-9'\-]+(?:\s+[A-Za-z0-9'\-]+)?))?\s+to\s+([^\n\.,]+?)(?:\s+\b(?:at\s+the|at|above|in|near)\b|\.|\n|$)/gi;
 
   let dm: RegExpExecArray | null;
   while ((dm = deliverRegex.exec(normText)) !== null) {
@@ -414,57 +1216,62 @@ export function parseStarCitizenData(rawText: string): ParsedContractOCR {
     const rawComm = dm[2] || primaryCommodity;
     const rawTarget = dm[3];
 
-    const cleanTarget = rawTarget.trim().replace(/\s*(?:at|above|in)\s*$/i, '').trim();
-    const resolvedLoc = resolveLocationName(cleanTarget, knownLocations) || cleanTarget;
-    const scuVal = cleanScuNumber(rawScu, resolvedLoc, normText);
+    const cleanTarget = rawTarget.trim().replace(/\s*(?:at|above|in|near)\s*$/i, '').trim();
+    const resolved = resolveLocationName(cleanTarget);
+    const locName = resolved.name || cleanTarget;
+    if (resolved.matchedKnown) matchedLocationsCount++;
+
+    const scuVal = cleanScuNumber(rawScu, locName, normText);
     const commName = resolveCommodityName(rawComm);
 
-    if (scuVal > 0 && resolvedLoc) {
-      primaryCommodity = commName;
+    if (scuVal > 0 && locName) {
+      if (rawDestinations.length === 0) primaryCommodity = commName;
       rawDestinations.push({
-        location: resolvedLoc,
+        location: locName,
         commodity: commName,
         scu: scuVal,
       });
     }
   }
 
-  // Cross-reference with leftPanelDropoffs: If any location from leftPanelDropoffs is missing from rawDestinations, find it!
+  // Cross-reference leftPanelDropoffs for any missing destination lines
   for (const expectedLoc of leftPanelDropoffs) {
-    const exists = rawDestinations.some((d) => d.location.toLowerCase() === expectedLoc.toLowerCase());
+    const exists = rawDestinations.some(
+      (d) => d.location.toLowerCase() === expectedLoc.toLowerCase()
+    );
     if (!exists) {
-      // Find SCU near this location in normText
-      const locRegex = new RegExp(`(?:Deliver|to)?\\s*([0-9OolI\\/\\\\]+)\\s*(?:SCU|5CU)?(?:\\s+of\\s+([A-Za-z0-9'\\-]+))?\\s+(?:to\\s+)?.*?${expectedLoc.replace("'", "['’`]?")}`, 'i');
+      const escaped = expectedLoc.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace("'", "['’`]?");
+      const locRegex = new RegExp(
+        `(?:Deliver|to)?\\s*([0-9OolI\\/\\\\|]+)\\s*(?:SCU|5CU)?(?:\\s+of\\s+([A-Za-z0-9'\\-]+))?\\s+(?:to\\s+)?.*?${escaped}`,
+        'i'
+      );
       const lm = normText.match(locRegex);
       let scuVal = 0;
+      let stopComm = primaryCommodity;
       if (lm && lm[1]) {
         scuVal = cleanScuNumber(lm[1], expectedLoc, normText);
+        if (lm[2]) stopComm = resolveCommodityName(lm[2]);
       }
       if (scuVal === 0) {
-        const surrounding = normText.match(new RegExp(`(?:[0-9OolI\\/\\\\]+)\\s*(?:SCU|5CU)[\\s\\S]{0,60}${expectedLoc.replace("'", "['’`]?")}`, 'i')) ||
-                            normText.match(new RegExp(`${expectedLoc.replace("'", "['’`]?")}[\\s\\S]{0,60}?(?:[0-9OolI\\/\\\\]+)\\s*(?:SCU|5CU)`, 'i'));
-        if (surrounding) {
-          const numMatch = surrounding[0].match(/([0-9OolI]+(?:\/[0-9OolI]+)?)\s*(?:SCU|5CU)/i);
-          if (numMatch) {
-            scuVal = cleanScuNumber(numMatch[1], expectedLoc, normText);
-          }
+        const surrounding =
+          normText.match(new RegExp(`([0-9OolI\\/\\\\|]+)\\s*(?:SCU|5CU)[\\s\\S]{0,60}${escaped}`, 'i')) ||
+          normText.match(new RegExp(`${escaped}[\\s\\S]{0,60}?([0-9OolI\\/\\\\|]+)\\s*(?:SCU|5CU)`, 'i'));
+        if (surrounding && surrounding[1]) {
+          scuVal = cleanScuNumber(surrounding[1], expectedLoc, normText);
         }
-      }
-      if (scuVal === 0) {
-        scuVal = 44;
       }
       rawDestinations.push({
         location: expectedLoc,
-        commodity: primaryCommodity,
+        commodity: stopComm,
         scu: scuVal,
       });
     }
   }
 
-  // Deduplicate destinations (summing SCU for identical locations)
+  // Merge destinations (preserving distinct location+commodity pairs)
   const destMap = new Map<string, { location: string; commodity: string; scu: number }>();
   for (const d of rawDestinations) {
-    const key = d.location.toLowerCase();
+    const key = `${d.location.toLowerCase()}::${d.commodity.toLowerCase()}`;
     const existing = destMap.get(key);
     if (existing) {
       if (d.scu > existing.scu) existing.scu = d.scu;
@@ -474,106 +1281,142 @@ export function parseStarCitizenData(rawText: string): ParsedContractOCR {
   }
   const finalDestinations = Array.from(destMap.values());
 
-  // Dynamically sum all parsed Target SCU numbers for global TOTAL VOLUME (SCU)
-  const totalSCU = finalDestinations.reduce((acc, d) => acc + d.scu, 0) || 281;
+  const totalSCU = finalDestinations.reduce((acc, d) => acc + d.scu, 0);
+  if (totalSCU === 0) {
+    warnings.push('No delivery SCU quantities detected — please verify SCU allocation.');
+  }
+
   const destinationLocNames = new Set(finalDestinations.map((d) => d.location.toLowerCase()));
 
   // =========================================================================
-  // 4. COLLECTION DEDUPLICATION: PICKUP LOCATIONS
-  // Match every: "Collect [Commodity] from [Location]"
+  // 4. PICKUP EXTRACTION & DEDUPLICATION
   // =========================================================================
-  const rawPickups: { location: string; commodity: string }[] = [];
+  const rawPickups: { location: string; commodity: string; scu: number }[] = [];
 
-  const collectRegex = /Collect\s+(?:([A-Za-z0-9'\-]+)\s+)?from\s+([^\n\.\,]+?)(?:\.|\n|$)/gi;
+  const collectRegex =
+    /[◇<>•*©o\s-]*Collect\s+(?:(?:[0-9OolI]+\s*[\/\\|]\s*)?([0-9OolI]+)\s*(?:SCU|5CU)\s+of\s+)?(?:([A-Za-z0-9'\-]+(?:\s+[A-Za-z0-9'\-]+)?)\s+)?from\s+([^\n\.,]+?)(?:\s+\b(?:at\s+the|at|above|in|near)\b|\.|\n|$)/gi;
+
   let cm: RegExpExecArray | null;
   while ((cm = collectRegex.exec(normText)) !== null) {
-    const rawComm = cm[1];
-    const rawLoc = cm[2];
+    const rawScu = cm[1];
+    const rawComm = cm[2];
+    const rawLoc = cm[3];
     const commName = rawComm ? resolveCommodityName(rawComm) : primaryCommodity;
-    const cleanLoc = rawLoc.trim().replace(/\s*(?:above|at|in)\s*$/i, '').trim();
-    const resolvedLoc = resolveLocationName(cleanLoc, knownLocations) || cleanLoc;
+    const cleanLoc = rawLoc.trim().replace(/\s*(?:above|at|in|near)\s*$/i, '').trim();
+    const resolved = resolveLocationName(cleanLoc);
+    const locName = resolved.name || cleanLoc;
 
-    if (resolvedLoc) {
-      // In multi-pickup collection contracts (where destinations length is 1), exclude the destination
-      if (finalDestinations.length === 1 && destinationLocNames.has(resolvedLoc.toLowerCase())) {
+    if (locName) {
+      if (resolved.matchedKnown) matchedLocationsCount++;
+      if (finalDestinations.length === 1 && destinationLocNames.has(locName.toLowerCase())) {
         continue;
       }
       rawPickups.push({
-        location: resolvedLoc,
+        location: locName,
         commodity: commName,
+        scu: rawScu ? cleanScuNumber(rawScu, locName, normText) : 0,
       });
     }
   }
 
-  // If leftPanelPickups has items, merge them
   for (const pk of leftPanelPickups) {
     if (!rawPickups.some((p) => p.location.toLowerCase() === pk.toLowerCase())) {
-      rawPickups.push({ location: pk, commodity: primaryCommodity });
+      rawPickups.push({ location: pk, commodity: primaryCommodity, scu: 0 });
     }
   }
 
-  // Deduplicate pickups using Map so repeated station mentions (e.g. Ruin Station repeated under each dropoff)
-  // resolve to a single row entry in the Pickup UI grid
-  const distinctPickups = Array.from(new Set(rawPickups.map((p) => p.location)))
-    .filter((loc) => finalDestinations.length > 1 || !destinationLocNames.has(loc.toLowerCase()))
-    .map((loc) => ({
-      location: loc,
-      commodity: primaryCommodity,
-    }));
+  // Deduplicate pickups by location+commodity
+  const pickupMap = new Map<string, { location: string; commodity: string; scu: number }>();
+  for (const p of rawPickups) {
+    if (finalDestinations.length === 1 && destinationLocNames.has(p.location.toLowerCase())) {
+      continue;
+    }
+    const key = `${p.location.toLowerCase()}::${p.commodity.toLowerCase()}`;
+    const existing = pickupMap.get(key);
+    if (!existing) {
+      pickupMap.set(key, { ...p });
+    } else if (p.scu > existing.scu) {
+      existing.scu = p.scu;
+    }
+  }
+  const distinctPickups = Array.from(pickupMap.values());
 
-  // Distribute SCU across deduplicated pickups
   const finalPickups: { location: string; scu: number; commodity: string }[] = [];
+  const explicitPickupSum = distinctPickups.reduce((s, p) => s + p.scu, 0);
+
   if (distinctPickups.length === 1) {
-    // Single pickup origin (e.g. Ruin Station distributing to 3 destinations)
-    // Pickup SCU is equal to the total SCU payload
     finalPickups.push({
       location: distinctPickups[0].location,
-      scu: totalSCU,
+      scu: distinctPickups[0].scu > 0 ? distinctPickups[0].scu : totalSCU,
       commodity: distinctPickups[0].commodity || primaryCommodity,
     });
   } else if (distinctPickups.length > 1) {
-    // Multiple pickup nodes (e.g. Starlight, Gaslight, Orbituary delivering to Ruin Station)
-    const baseSCU = Math.floor(totalSCU / distinctPickups.length);
-    const remainder = totalSCU % distinctPickups.length;
-    distinctPickups.forEach((p, idx) => {
-      finalPickups.push({
-        location: p.location,
-        scu: idx === 0 ? baseSCU + remainder : baseSCU,
-        commodity: p.commodity || primaryCommodity,
+    if (explicitPickupSum > 0 && distinctPickups.every((p) => p.scu > 0)) {
+      finalPickups.push(...distinctPickups);
+    } else if (totalSCU > 0) {
+      const baseSCU = Math.floor(totalSCU / distinctPickups.length);
+      const remainder = totalSCU % distinctPickups.length;
+      distinctPickups.forEach((p, idx) => {
+        finalPickups.push({
+          location: p.location,
+          scu: p.scu > 0 ? p.scu : idx === 0 ? baseSCU + remainder : baseSCU,
+          commodity: p.commodity || primaryCommodity,
+        });
       });
-    });
+    } else {
+      finalPickups.push(...distinctPickups);
+    }
   } else {
-    // Fallback if no pickups detected in text: check contract title
-    const fromTitle = name.match(/from\s+([A-Za-z0-9'\s]+)/i);
-    const originLoc = fromTitle ? resolveLocationName(fromTitle[1], knownLocations) : 'Ruin Station';
-    finalPickups.push({
-      location: originLoc || 'Ruin Station',
-      scu: totalSCU,
-      commodity: primaryCommodity,
-    });
+    // Fallback: parse "from <Station>" from contract header title
+    const fromTitle = name.match(/from\s+([A-Za-z0-9'\s\-&]+)/i);
+    const resolvedFromTitle = fromTitle ? resolveLocationName(fromTitle[1]) : null;
+    if (resolvedFromTitle?.name) {
+      if (resolvedFromTitle.matchedKnown) matchedLocationsCount++;
+      finalPickups.push({
+        location: resolvedFromTitle.name,
+        scu: totalSCU,
+        commodity: primaryCommodity,
+      });
+    } else {
+      warnings.push('No pickup location detected — please select Pickup Location.');
+    }
   }
 
-  // Star System detection
-  let system: SystemName = 'Pyro';
+  if (finalDestinations.length === 0) {
+    const toTitle = name.match(/\bto\s+([A-Za-z0-9'\s\-&]+)/i);
+    const resolvedToTitle = toTitle ? resolveLocationName(toTitle[1]) : null;
+    if (resolvedToTitle?.name) {
+      if (resolvedToTitle.matchedKnown) matchedLocationsCount++;
+      finalDestinations.push({
+        location: resolvedToTitle.name,
+        scu: totalSCU,
+        commodity: primaryCommodity,
+      });
+    } else {
+      warnings.push('No destination location detected — please select Destination.');
+    }
+  }
+
+  // =========================================================================
+  // 5. DYNAMIC STAR SYSTEM DETECTION VIA LOCATIONS_LIST
+  // =========================================================================
+  const systemVotes: Record<SystemName, number> = { Pyro: 0, Stanton: 0, Nyx: 0 };
+  for (const stop of [...finalPickups, ...finalDestinations]) {
+    const entry = findLocationEntry(stop.location);
+    if (entry?.system) {
+      systemVotes[entry.system] += 2;
+    }
+  }
+
   const lowerFull = normText.toLowerCase();
-  if (
-    lowerFull.includes('pyro') ||
-    lowerFull.includes('terminus') ||
-    lowerFull.includes('bloom') ||
-    lowerFull.includes('monox') ||
-    finalPickups.some((p) => p.location.includes('Ruin') || p.location.includes('Gaslight')) ||
-    finalDestinations.some((d) => d.location.includes('Ruin') || d.location.includes('Gaslight'))
-  ) {
-    system = 'Pyro';
-  } else if (
-    lowerFull.includes('stanton') ||
-    lowerFull.includes('crusader') ||
-    lowerFull.includes('hurston') ||
-    lowerFull.includes('microtech') ||
-    lowerFull.includes('arccorp')
-  ) {
+  if (/\b(?:pyro|terminus|bloom|monox|ignis|vatra|adir|fairo)\b/.test(lowerFull)) systemVotes.Pyro += 1;
+  if (/\b(?:stanton|crusader|hurston|microtech|arccorp)\b/.test(lowerFull)) systemVotes.Stanton += 1;
+  if (/\b(?:nyx|delamar|levski|glaciem)\b/.test(lowerFull)) systemVotes.Nyx += 1;
+
+  let system: SystemName = 'Pyro';
+  if (systemVotes.Stanton > systemVotes.Pyro && systemVotes.Stanton >= systemVotes.Nyx) {
     system = 'Stanton';
-  } else if (lowerFull.includes('nyx')) {
+  } else if (systemVotes.Nyx > systemVotes.Pyro && systemVotes.Nyx > systemVotes.Stanton) {
     system = 'Nyx';
   }
 
@@ -585,10 +1428,11 @@ export function parseStarCitizenData(rawText: string): ParsedContractOCR {
     totalSCU,
     system,
     pickups: finalPickups,
-    destinations: finalDestinations.length > 0 ? finalDestinations : [
-      { location: 'Ruin Station', scu: totalSCU, commodity: primaryCommodity }
-    ],
+    destinations: finalDestinations,
     rawText,
+    confidence: ocrConfidence,
+    warnings,
+    matchedLocationsCount,
   };
 }
 

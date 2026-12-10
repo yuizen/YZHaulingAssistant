@@ -14,6 +14,7 @@ export interface LocationStop {
   location: string;
   scu: number;
   completed: boolean;
+  deliveredScu?: number;
   commodity?: string;
 }
 
@@ -114,11 +115,16 @@ export interface CargoBayDefinition {
   id: string;
   name: string;
   capacitySCU: number;
-  rows: number; // length in 2-SCU or 4-SCU blocks
-  cols: number; // width
-  height: number; // stack height in SCU
+  rows: number; // length in 1.25m SCU grid units
+  cols: number; // width in 1.25m SCU grid units
+  height: number; // stack height in 1.25m SCU grid units
   color?: string;
   deckLabel?: string;
+  isSecureVault?: boolean; // Shielded / secure lockups excluded from standard hauling capacity
+  isManualOnly?: boolean; // Optional/buggy grid excluded from automatic hauling & totals, but available for manual placement
+  exclusionNote?: string; // Optional warning explaining why the grid is excluded from auto-packing
+  maxBoxFit?: number; // Explicit max crate SCU size accepted on this bay's mag-lock grid
+  maxSizeCounts?: Partial<Record<number, number>>; // Per-crate-size grid capacity limit (e.g. max 32-SCU slots)
 }
 
 export interface ShipPreset {
@@ -128,6 +134,7 @@ export interface ShipPreset {
   cargoSCU: number;
   maxContainerFit: number;
   gridConfig: string;
+  isConcept?: boolean;
   image?: string;
   bays?: CargoBayDefinition[];
 }

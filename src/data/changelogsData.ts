@@ -17,12 +17,468 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: 'v1.9.17',
+    date: 'Release 1.9.17',
+    title: 'Pure Client-Side Static Build Cleanup (Zero API / Zero Server)',
+    summary:
+      'Removed unused Gemini API metadata flags, unused Express server wrapper, and unnecessary backend dependencies so the entire application builds as a 100% client-side static bundle ready for free hosting anywhere.',
+    isLatest: true,
+    entries: [
+      {
+        category: 'improvement',
+        title: 'Removed Unused API & Server Boilerplate',
+        description:
+          'Stripped unused @google/genai, express, dotenv, and tsx dependencies along with server.ts and the server-side Gemini capability flag, confirming local OCR and localStorage persistence require zero API keys.',
+      },
+      {
+        category: 'ui',
+        title: 'Universal Static Host Compatibility',
+        description:
+          'Configured relative asset resolution and pure Vite dev/preview scripts so dist/ builds deploy directly to Cloudflare Pages, GitHub Pages, Vercel, Netlify, or Firebase Hosting for free.',
+      },
+    ],
+  },
+  {
+    version: 'v1.9.16',
+    date: 'Release 1.9.16',
+    title: 'Lightweight 3D Starmap Orbital Rotation & Perspective Tilt',
+    summary:
+      'Implemented lightweight pure-SVG 3D orbital yaw and pitch projection on the Nav Map starmap with depth-sorted planets, 3D projected orbits and holographic grid, right-drag panning, and a 3D/2D + Rotate/Pan toolbar toggle.',
+    entries: [
+      {
+        category: 'feature',
+        title: 'Zero-Overhead 3D Starmap Orbital Rotation',
+        description:
+          'Left-drag smoothly rotates and tilts the solar system orbital plane, flight trajectories, and holographic reference grid in 3D space with perspective depth sorting while keeping station labels crisp and horizontal.',
+      },
+      {
+        category: 'ui',
+        title: '3D/2D View Preset, Rotate/Pan Switcher & Right-Drag Pan',
+        description:
+          'Added quick 3D/2D and ROTATE/PAN controls to the bottom viewport bar alongside right-click/Shift-drag panning and updated control hints.',
+      },
+    ],
+  },
+  {
+    version: 'v1.9.15',
+    date: 'Release 1.9.15',
+    title: 'Nav Map Wheel Zoom Scroll Lock Fix',
+    summary:
+      'Replaced the passive React wheel handler on the Nav Map starmap viewport with a native non-passive wheel listener so zooming in and out with the mouse wheel no longer scrolls the outer browser page.',
+    entries: [
+      {
+        category: 'fix',
+        title: 'Prevent Browser Scroll While Zooming Nav Map',
+        description:
+          'Bound a native non-passive wheel listener on the starmap canvas with overscroll containment, allowing smooth zoom control without scrolling the host page while keeping scrollable node inspector panels working normally.',
+      },
+    ],
+  },
+  {
+    version: 'v1.9.14',
+    date: 'Release 1.9.14',
+    title: 'Nav Map TO BE COLLECTED vs ON SHIP Hold Filtering & SCU Tab Counters',
+    summary:
+      'Fixed the ON SHIP tab in the Nav Map Crate Breakdown & Grid Fit panel to filter strictly for cargo loaded in the ship hold (matching Ship View IN HOLD ONLY), replaced ALL ACCEPTED with TO BE COLLECTED, and updated both tabs to show live SCU totals.',
+    entries: [
+      {
+        category: 'fix',
+        title: 'ON SHIP Hold-Only Crate Filtering on Nav Map',
+        description:
+          'Switching to ON SHIP now filters strictly for collected crates currently stowed in the ship hold rather than repeating uncollected contract cargo, matching Ship View IN HOLD ONLY behavior.',
+      },
+      {
+        category: 'ui',
+        title: 'TO BE COLLECTED & ON SHIP Live SCU Counters',
+        description:
+          'Renamed the primary scope toggle to TO BE COLLECTED ({SCU} SCU) for pending pickup freight and updated ON SHIP ({SCU} SCU) to show total SCU currently in the ship hold instead of contract count.',
+      },
+    ],
+  },
+  {
+    version: 'v1.9.13',
+    date: 'Release 1.9.13',
+    title: 'Remaining-Cargo Crate Breakdown & Grid-Fit Updates After Partial Delivery',
+    summary:
+      'Updated the Nav Map Crate Breakdown & Grid Fit section and Ship View Cargo Bay Simulator to subtract partially delivered cargo, dynamically recalculating container counts, off-grid counts, and grid fit warnings from remaining cargo to be collected.',
+    entries: [
+      {
+        category: 'improvement',
+        title: 'Dynamic Nav Map Crate Breakdown & Grid Fit After Partial Delivery',
+        description:
+          'ON SHIP and ALL ACCEPTED crate tiles, off-grid badges, and Grid Fit Warning banners now count strictly remaining undelivered cargo (hold + uncollected pickups), clearing overflow warnings as freight is partially delivered.',
+      },
+      {
+        category: 'improvement',
+        title: 'Ship View Capacity & Remaining Crate Sync',
+        description:
+          'Haulable capacity, Full Manifest mode, and the 3D bay simulator now exclude already-delivered cargo across single and multi-payload contracts so deck utilization reflects remaining cargo.',
+      },
+    ],
+  },
+  {
+    version: 'v1.9.12',
+    date: 'Release 1.9.12',
+    title: 'Multi-Pickup Partial Delivery, Merged Manifest Readouts & Hauling Card Breakdown',
+    summary:
+      'Added Partial Deliver on the Nav Map for routes with multiple pickups and a single delivery hub, marking each contract as Partially or Fully Delivered inside Merged Manifest alongside remaining SCU to collect and full SCU/crate-size breakdowns on Hauling cards.',
+    entries: [
+      {
+        category: 'feature',
+        title: 'Nav Map Partial Deliver for Multi-Pickup Routes',
+        description:
+          'Added a Partial Deliver button on delivery waypoints serving multiple-pickup contracts, enabled only when at least one pickup is marked collected. Delivers collected cargo in hold and transitions matching contracts cleanly between Partial and Full delivery.',
+      },
+      {
+        category: 'ui',
+        title: 'Merged Manifest Partial/Full Labels & SCU Collection Readouts',
+        description:
+          'Inside Merged Manifest on delivery cards, each contract now displays Partially Delivered or Fully Delivered status, SCU delivered, crate size breakdowns for delivered and pending cargo, and how many more SCU remain to be collected.',
+      },
+      {
+        category: 'ui',
+        title: 'Hauling Tab Contract Delivery Breakdown',
+        description:
+          'Contract cards in the Hauling tab now display Partially Delivered / Fully Delivered header labels along with exact SCU delivered, crate sizes delivered, and any pending SCU and container sizes remaining.',
+      },
+    ],
+  },
+  {
+    version: 'v1.9.11',
+    date: 'Release 1.9.11',
+    title: 'Calculator Off-Grid Controls, Re-Add Grid Sync & Unsupported Size Lockout',
+    summary:
+      'Added direct Add/Remove Off-Grid controls in the Hauling Calculator Grid Simulator, fixed stale off-grid pins when removing and re-adding SCU containers, disabled SCU sizes unsupported by the selected ship, and updated the container cap label to SCU Max Size.',
+    entries: [
+      {
+        category: 'feature',
+        title: 'Direct Add, Remove & Snap-to-Grid Off-Grid Controls',
+        description:
+          'Always-accessible Off-Grid Staging panel now supports adding supported SCU containers directly to off-grid, removing individual or all off-grid crates, and snapping manually unstaged crates back onto open bays.',
+      },
+      {
+        category: 'fix',
+        title: 'Re-Added Container Auto-Grid Placement & Unsupported Size Lockout',
+        description:
+          'Purges stale placement pins when decrementing SCU counts so re-adding containers automatically snaps them back onto compatible bays (and overflows to off-grid when full). SCU container sizes that cannot fit any grid on the selected ship are now disabled.',
+      },
+      {
+        category: 'ui',
+        title: 'SCU Max Size Spec Label',
+        description:
+          'Updated the vessel container limit display in the Calculator header from "SCU Max" to "SCU Max Size".',
+      },
+    ],
+  },
+  {
+    version: 'v1.9.10',
+    date: 'Release 1.9.10',
+    title: 'Calculator Secured Bay & Ironclad Elevator Inclusion with Bug Warnings',
+    summary:
+      'Updated the Hauling Calculator Grid Simulator to include Secured Cargo Bays and Ironclad / Ironclad Assault Dual Cargo Elevators in Auto-Fill and capacity calculations while keeping persistent in-game disappearance warnings on elevator grids.',
+    entries: [
+      {
+        category: 'improvement',
+        title: 'Secured Cargo Bays & Dual Cargo Elevators Included in Calculator',
+        description:
+          'Drake Ironclad (2,216 SCU) and Ironclad Assault (1,456 SCU) along with Constellation Taurus and Mercury Star Runner shielded holds now auto-populate all bays in the Hauling Calculator, with optional toggles to exclude either grid.',
+      },
+      {
+        category: 'ui',
+        title: 'Persistent Buggy Elevator Grid Warnings Retained',
+        description:
+          'Dual Cargo Elevators remain flagged with BUGGY GRID · CARGO MAY DISAPPEAR badges and warning banners inside the Calculator so pilots know cargo placed on elevator grids can vanish in-game, while active hauling manifests in Ship View still exclude them automatically.',
+      },
+    ],
+  },
+  {
+    version: 'v1.9.9',
+    date: 'Release 1.9.9',
+    title: 'Hauling Calculator Ship Cargo Loadout & Bay Grid Simulator',
+    summary:
+      'Added a standalone Ship Cargo Loadout & Bay Grid Simulator below the SCU Container Decomposition Calculator with automatic max-size grid population per sc-cargo.space, manual SCU container steppers, and drag-and-drop bay placement.',
+    entries: [
+      {
+        category: 'feature',
+        title: 'Ship Cargo Loadout & Max-Fit Auto-Population',
+        description:
+          'Selecting any vessel in the Hauling Calculator now automatically fills every usable cargo bay with the largest physical containers (32 → 24 → 16 → 8 → 4 → 2 → 1 SCU) that each grid accommodates according to sc-cargo.space, while keeping the SCU Container Decomposition Calculator separate.',
+      },
+      {
+        category: 'feature',
+        title: 'Interactive Container Builder & Bay Grid Simulator',
+        description:
+          'Added per-size SCU container counters (32 down to 1 SCU), Auto-Fill Max Fit and Clear All actions, Secure Vault lock controls, and full Cargo Bay Grid Simulator drag-and-drop / click-to-move telemetry.',
+      },
+      {
+        category: 'performance',
+        title: 'Incremental 3D Voxel Grid Packing',
+        description:
+          'Optimized multi-bay distribution to maintain incremental 3D occupancy grids per bay so capital hulls like Hull-E and Hull-D compute layouts instantaneously.',
+      },
+    ],
+  },
+  {
+    version: 'v1.9.8',
+    date: 'Release 1.9.8',
+    title: 'Full sc-cargo.space 108-Vessel Sync & Concept Ship Badges',
+    summary:
+      'Synchronized the fleet catalog 1:1 with all 108 vehicles on sc-cargo.space, removed 9 non-source vessels, added 38 missing ships and vehicles with authentic bay layouts, and tagged all Concept vessels.',
+    entries: [
+      {
+        category: 'feature',
+        title: '108-Vessel Fleet Parity with sc-cargo.space',
+        description:
+          'Added 38 missing vessels (including Hull-E, Hull-D, Merchantman, Idris-P, Idris-M, Pioneer, Arrastra, Galaxy variants, MOTH, Perseus, Starlancer TAC, Retaliator, Vulture, Fortune, Apollo variants, and ground/utility vehicles) while removing the 9 entries absent from sc-cargo.space.',
+      },
+      {
+        category: 'ui',
+        title: 'Concept Ship Badges & Search Filtering',
+        description:
+          'Marked all 6 Concept vessels (Hull-E, Hull-D, Merchantman, Pioneer, Arrastra, Zeus Mk II MR) with amber CONCEPT badges across Ship View and Nav Map pickers, with direct "concept" search filtering while preserving Drake Ironclad & Ironclad Assault manual-only elevator rules.',
+      },
+    ],
+  },
+  {
+    version: 'v1.9.7',
+    date: 'Release 1.9.7',
+    title: 'Precision aUEC Reward & OCR Accuracy Overhaul',
+    summary:
+      'Upgraded client-side Tesseract OCR with dual-canvas unbloated Pass-2 processing, horizontal currency-glyph gap trimming, baseline-aligned header sorting, and fixed aUEC payout parsing for 1,000,000+ rewards.',
+    entries: [
+      {
+        category: 'fix',
+        title: 'Eliminated Dropped Leading "1" & 6/8 Digit Misreads on Payouts',
+        description:
+          'Fixed reward parsing regexes that accidentally dropped leading "1" characters or skipped 1-digit millions groups, and tuned Pass-1 adaptive contrast gain (1.22 linear) so thin openings on 6, 8, and 9 stay sharp.',
+      },
+      {
+        category: 'improvement',
+        title: '4x Unbloated Header Reward ROI & Currency Icon Isolation',
+        description:
+          'Added a dedicated Pass-2 extractor targeting the Reward row at 3x–4x resolution from an unthresholded source buffer, stripping the leading aUEC (¤) icon via horizontal gap analysis and applying strict numeric whitelisting.',
+      },
+    ],
+  },
+  {
+    version: 'v1.9.6',
+    date: 'Release 1.9.6',
+    title: 'Ironclad & Ironclad Assault Manual-Only Dual Cargo Elevators',
+    summary:
+      'Excluded the Dual Cargo Elevator grids (16 SCU) on both Drake Ironclad and Drake Ironclad Assault from automatic hauling totals and packing due to in-game disappearing-cargo bugs, while keeping them open for manual drag-and-drop placement.',
+    entries: [
+      {
+        category: 'fix',
+        title: 'Dual Cargo Elevator Exclusion from Auto-Hauling',
+        description:
+          'Drake Ironclad haulable deck capacity now reports 2,160 SCU (4 main decks) and Drake Ironclad Assault reports 1,440 SCU (dual combat decks). Neither ship auto-loads cargo onto the 16 SCU Dual Cargo Elevators or counts them in max crate limits.',
+      },
+      {
+        category: 'improvement',
+        title: 'Manual Drag-and-Drop & Click-to-Move Support Retained',
+        description:
+          'Added a MANUAL ONLY · BUGGY GRID designation on the Dual Cargo Elevators bay so pilots can still intentionally drag or move crates (≤8 SCU, up to 2× 8-SCU) onto the elevator grid without unlocking Secure Vaults.',
+      },
+    ],
+  },
+  {
+    version: 'v1.9.5',
+    date: 'Release 1.9.5',
+    title: 'Nav Map Accepted Contracts SCU Breakdown & Grid-Fit Warning',
+    summary:
+      'Added a 7-size SCU container counter across all accepted contracts directly inside the Nav Map, paired with live sc-cargo.space 3D cargo grid fit validation and off-grid overflow alerts.',
+    entries: [
+      {
+        category: 'feature',
+        title: 'Total Accepted Contracts SCU Crate Breakdown in Nav Map',
+        description:
+          'Displays unified 32, 24, 16, 8, 4, 2, and 1 SCU crate counts, SCU volume, and ship-wide max capacities across all active accepted contracts (with a toggle to inspect On-Ship Only contracts).',
+      },
+      {
+        category: 'feature',
+        title: 'sc-cargo.space Off-Grid Size & Overflow Warning',
+        description:
+          'Simulates real 3D bay snapping on haulable ship grids (excluding Secure Vaults) and alerts whenever accepted crate sizes or combined footprints exceed grid limits—listing exact crate counts and SCU volumes that will go off-grid.',
+      },
+    ],
+  },
+  {
+    version: 'v1.9.4',
+    date: 'Release 1.9.4',
+    title: 'sc-cargo.space Fleet Grid & Container Size Sync',
+    summary:
+      'Audited all 78 fleet presets against sc-cargo.space official 3D cargo grids, updating SCU capacities, max container fit dimensions, manufacturers, and exact per-bay 32/24/16-SCU ceilings.',
+    entries: [
+      {
+        category: 'fix',
+        title: 'Capacity & Max Box Fit Corrections Across 36 Vessels',
+        description:
+          'Synced Drake Ironclad (2,216 SCU = 2,176 haulable incl. dual elevators + 40 SCU max 2-SCU secured bay), Crusader A2 Hercules (216 SCU / 32-SCU fit), Aegis Reclaimer (420 SCU), Caterpillar & Starfarer (max 24-SCU), Freelancer line, 600i Explorer (44 SCU / 2-SCU), ARGO MOLE (32 SCU), Hammerhead (64 SCU), Valkyrie (90 SCU), Nomad (24 SCU), Crusader Intrepid (8 SCU), and starter variants.',
+      },
+      {
+        category: 'improvement',
+        title: 'Exact 3D Bay Grids & Per-Size Slot Ceilings',
+        description:
+          'Updated C2 Hercules (20× 32-SCU) and M2 Hercules (10× 32-SCU) grids, corrected RSI Hermes & Anvil Asgard manufacturers, added RSI Aurora Mk II [Cargo] (8 SCU), and added explicit multi-bay sc-cargo.space geometry for Railen, Polaris, Hull B, Liberator, 890 Jump, Centaurus, Starlancer MAX, Zeus CL, Corsair, and Phoenix.',
+      },
+    ],
+  },
+  {
+    version: 'v1.9.3',
+    date: 'Release 1.9.3',
+    title: 'Station & Contract SCU Counts, FleetYards Grid Limits & Drag-and-Drop',
+    summary:
+      'Added full container size counts per station and contract on the Nav Map and Hauling Board, verified ship 3D cargo grids against FleetYards.net, excluded Secure Vaults from hauling capacity, and added drag-and-drop bay management.',
+    entries: [
+      {
+        category: 'feature',
+        title: 'Per-Station & Per-Contract SCU Container Counts',
+        description:
+          'Aggregates every SCU crate size (32, 24, 16, 8, 4, 2, 1 SCU) across stacked contracts per waypoint on the Nav Map, Starmap Inspector, Active Manifest Drawer, and individual Contract Cards.',
+      },
+      {
+        category: 'feature',
+        title: 'FleetYards.net Cargo Grid Physics & Secure Vault Exclusion',
+        description:
+          'Verified grid dimensions, max container fit, and 32-SCU slot ceilings (e.g. Drake Ironclad 2,160 SCU haulable / 54× 32-SCU max + 40 SCU excluded Secure Vault, M2 Hercules 522 SCU, Caterpillar max 16-SCU on-grid). Incompatible or excess crates route to an Off-Grid Staging tray.',
+      },
+      {
+        category: 'feature',
+        title: 'Drag-and-Drop Bay Placement & Fit Enforcement',
+        description:
+          'Crates in Ship Cargo Grid can be dragged (or clicked to move) between compatible bays with real-time 3D voxel pack validation, live drop blocking for incompatible sizes/vaults/grid limits, and persistent layout storage.',
+      },
+    ],
+  },
+  {
+    version: 'v1.9.2',
+    date: 'Release 1.9.2',
+    title: 'Cargo Capability Terminology Alignment',
+    summary:
+      'Renamed Elevator Capability / Cargo Access headers across the Location Directory and Starmap Inspector to "Cargo Capability" for clearer operational terminology.',
+    entries: [
+      {
+        category: 'ui',
+        title: 'Cargo Capability Header Standardization',
+        description:
+          'Updated the Location Directory list column header and Starmap Node Inspector field label to consistently read "Cargo Capability".',
+      },
+    ],
+  },
+  {
+    version: 'v1.9.1',
+    date: 'Release 1.9.1',
+    title: 'Dual vs Internal-Only Cargo Elevator Labeling',
+    summary:
+      'Clarified cargo elevator capability labels across the entire UI to distinguish hubs offering both External & Internal Cargo Elevators from Internal Cargo Elevator ONLY locations.',
+    entries: [
+      {
+        category: 'ui',
+        title: 'External & Internal vs Internal Cargo Elevator ONLY Labels',
+        description:
+          'Replaced "Hangar Only" with "Internal Cargo Elevator ONLY" and updated Loading Dock hubs to clearly indicate both "External & Internal Cargo Elevators" via unified label/tooltip helpers.',
+      },
+      {
+        category: 'improvement',
+        title: 'Scannable Directory & Badge Readability',
+        description:
+          'Added a two-line capability cell in the Location Directory list view ("External & Internal / Loading Dock + Hangar" vs "Internal Elevator ONLY / No Loading Dock") and crisp hover-explained pills across Contract Cards, Route Waypoints, Starmap Inspector, and Location Pickers.',
+      },
+    ],
+  },
+  {
+    version: 'v1.9.0',
+    date: 'Release 1.9',
+    title: 'Station Cargo Elevator Audit & Accuracy Update',
+    summary:
+      'Verified every orbital station, Lagrange rest stop, pirate haven, and jump gateway across Stanton, Pyro, and Nyx for External Cargo Elevator vs Hangar Only capabilities.',
+    entries: [
+      {
+        category: 'fix',
+        title: 'Lagrange Rest Stops & Grim HEX Corrected to Hangar Only',
+        description:
+          'Removed false External Cargo Elevator flags from all 18 Stanton Lagrange R&R stations (HUR-L1–L5, CRU-L1/L4/L5, ARC-L1–L5, MIC-L1–L5) and Grim HEX, plus fixed computeStationOperationalInfo() so stations reflect their verified elevator capability.',
+      },
+      {
+        category: 'fix',
+        title: 'Jump Gateways & Cargo Deck Hubs Verified',
+        description:
+          'Updated active jump point gateways (Pyro, Stanton, Nyx, Terra, Magnus) to External Cargo Elevator alongside Stanton orbital LEOs, Pyro Cargo Deck hubs (Ruin Station, Checkmate Station, Orbituary, Gaslight, Megumi Refueling), and Levski (Grand Barter).',
+      },
+      {
+        category: 'ui',
+        title: 'External Cargo Elevator Terminology Standardized',
+        description:
+          'Replaced all "External Elevator" / "EXT ELEVATOR" badges, filters, and operational summaries across HaulingView, ContractCard, NewContractModal, and NavMap with explicit "External Cargo Elevator" vs "Hangar Only" indicators.',
+      },
+    ],
+  },
+  {
+    version: 'v1.8.0',
+    date: 'Release 1.8',
+    title: 'Codebase Cleanup & Resource Optimization',
+    summary:
+      'Removed dead legacy modules, split heavy tabs and OCR/3D engines into lazy-loaded chunks, and eliminated idle GPU/CPU rendering overhead.',
+    entries: [
+      {
+        category: 'performance',
+        title: 'Lazy-Loaded Tabs, Modals & On-Demand OCR',
+        description:
+          'Split NavMap, ShipView, GuideView, ChangelogsView, and modals into React.lazy chunks, mounted modals only when open, and moved tesseract.js OCR loading to dynamic on-demand import.',
+      },
+      {
+        category: 'performance',
+        title: 'Idle-Stop WebGL & Shared Geometry Pooling',
+        description:
+          'Replaced continuous 60 FPS WebGL rendering in CargoHold3D with on-demand rendering that stops when camera damping settles, plus pooled crate geometries/materials and recursive GPU disposal.',
+      },
+      {
+        category: 'improvement',
+        title: 'Dead Code & Render Hotspots Removed',
+        description:
+          'Deleted unused legacy modules (TradingView, TruckView, tradeRoutesData), stripped unreachable routing branches, memoized ShipView telemetry/fleet filters, and wrapped NavMap in React.memo.',
+      },
+    ],
+  },
+  {
+    version: 'v1.7.0',
+    date: 'Release 1.7',
+    title: 'Client-Side OCR Engine v2 Upgrade',
+    summary:
+      'Major 100% free in-browser OCR overhaul featuring adaptive contrast inversion, 2-column spatial parsing, Pass-2 numeric whitelist verification, and fuzzy VerseGuide matching.',
+    entries: [
+      {
+        category: 'improvement',
+        title: 'Adaptive Polarity Inversion & Upscaling',
+        description:
+          'Added O(W*H) integral-image adaptive contrast normalization, HUD channel weighting (cyan/amber), smart upscaling for small snips, and dark-on-white polarity inversion for Tesseract LSTM accuracy.',
+      },
+      {
+        category: 'feature',
+        title: '2-Column Spatial Parsing & Pass-2 Whitelist',
+        description:
+          'Separated left briefing panels from right objective lists via bounding boxes to prevent cross-column merging, and added targeted 2x Pass-2 line re-scans for low-confidence Payout and SCU digits.',
+      },
+      {
+        category: 'improvement',
+        title: 'Fuzzy Location/Commodity Matching & Multi-Commodity',
+        description:
+          'Added Levenshtein similarity matching across all Stanton, Pyro, and Nyx locations and commodities, dynamic star system detection, and per-stop commodity preservation.',
+      },
+      {
+        category: 'ui',
+        title: 'Drag-and-Drop, Confidence Badge & Raw Text View',
+        description:
+          'Added screenshot drag-and-drop onto the scanner, OCR confidence percentage badge, honest field-verification warnings, and a collapsible raw OCR output inspector.',
+      },
+    ],
+  },
+  {
     version: 'v1.6.0',
     date: 'Release 1.6',
     title: 'Versioned Changelogs Hub',
     summary:
       'Introduced a dedicated Changelogs navigation tab with semantic release history, category filtering, and global version telemetry.',
-    isLatest: true,
     entries: [
       {
         category: 'feature',

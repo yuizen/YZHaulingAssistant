@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useImperativeHandle, forwardRef } from 'react';
+import React, { useEffect, useRef, useImperativeHandle, forwardRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { CargoBayDefinition } from '../types';
@@ -33,47 +33,46 @@ interface CargoHold3DProps {
   onHoverBox?: (box: HoveredBoxData | null) => void;
 }
 
-// Star Citizen box dimensions in 1-SCU units (L x W x H)
-// 8-SCU box = 2x2x2 (2 units high). 3 stacks of 8-SCU boxes = 6 units high.
 export const CRATE_SPECS: Record<number, { len: number; wid: number; hei: number; color: string; darkColor: string }> = {
-  32: { len: 4, wid: 2, hei: 4, color: '#b37368', darkColor: '#9e5f55' }, // Dusty rose / terracotta
-  24: { len: 4, wid: 3, hei: 2, color: '#c6be9b', darkColor: '#a8a07c' }, // Warm beige / sand (height 2)
-  16: { len: 4, wid: 2, hei: 2, color: '#7ea89b', darkColor: '#5f8a7e' }, // Muted sage / sea green (height 2)
-  8:  { len: 2, wid: 2, hei: 2, color: '#b87d72', darkColor: '#9c645a' }, // Brick terracotta (height 2)
-  4:  { len: 2, wid: 2, hei: 1, color: '#9d88b3', darkColor: '#846e99' }, // Soft lavender (height 1)
-  2:  { len: 2, wid: 1, hei: 1, color: '#7ca4b8', darkColor: '#5c8499' }, // Muted cyan (height 1)
-  1:  { len: 1, wid: 1, hei: 1, color: '#d4aa7d', darkColor: '#b88d5e' }, // Soft amber (height 1)
+  32: { len: 4, wid: 2, hei: 4, color: '#b37368', darkColor: '#9e5f55' },
+  24: { len: 4, wid: 3, hei: 2, color: '#c6be9b', darkColor: '#a8a07c' },
+  16: { len: 4, wid: 2, hei: 2, color: '#7ea89b', darkColor: '#5f8a7e' },
+  8:  { len: 2, wid: 2, hei: 2, color: '#b87d72', darkColor: '#9c645a' },
+  4:  { len: 2, wid: 2, hei: 1, color: '#9d88b3', darkColor: '#846e99' },
+  2:  { len: 2, wid: 1, hei: 1, color: '#7ca4b8', darkColor: '#5c8499' },
+  1:  { len: 1, wid: 1, hei: 1, color: '#d4aa7d', darkColor: '#b88d5e' },
 };
 
-// Texture cache for box face labels
+// Shared resource pools to eliminate redundant GPU buffer/material/texture allocations
 const textureCache = new Map<string, THREE.CanvasTexture>();
+const boxGeometryCache = new Map<string, THREE.BoxGeometry>();
+const edgesGeometryCache = new Map<string, THREE.EdgesGeometry>();
+const boxMaterialCache = new Map<string, THREE.MeshStandardMaterial>();
+const edgeMaterialCache = new Map<string, THREE.LineBasicMaterial>();
 
 function getBoxTexture(size: number, bgColor: string, textColor = '#1e293b'): THREE.CanvasTexture {
   const key = `${size}-${bgColor}-${textColor}`;
-  if (textureCache.has(key)) return textureCache.get(key)!;
+  const cached = textureCache.get(key);
+  if (cached) return cached;
 
   const canvas = document.createElement('canvas');
   canvas.width = 128;
   canvas.height = 128;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    // Background fill
     ctx.fillStyle = bgColor;
     ctx.fillRect(0, 0, 128, 128);
 
-    // Inner subtle border
     ctx.strokeStyle = 'rgba(0,0,0,0.2)';
     ctx.lineWidth = 4;
     ctx.strokeRect(6, 6, 116, 116);
 
-    // Corner rivet / notch marks
     ctx.fillStyle = 'rgba(0,0,0,0.3)';
     ctx.fillRect(8, 8, 8, 8);
     ctx.fillRect(112, 8, 8, 8);
     ctx.fillRect(8, 112, 8, 8);
     ctx.fillRect(112, 112, 8, 8);
 
-    // Size number centered
     ctx.font = 'bold 44px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace';
     ctx.fillStyle = textColor;
     ctx.textAlign = 'center';
@@ -85,6 +84,84 @@ function getBoxTexture(size: number, bgColor: string, textColor = '#1e293b'): TH
   texture.colorSpace = THREE.SRGBColorSpace;
   textureCache.set(key, texture);
   return texture;
+}
+
+function getPooledBoxGeometry(l: number, h: number, w: number): THREE.BoxGeometry {
+  const key = `${l}x${h}x${w}`;
+  let geo = boxGeometryCache.get(key);
+  if (!geo) {
+    geo = new THREE.BoxGeometry(l, h, w);
+    geo.userData.sharedPool = true;
+    boxGeometryCache.set(key, geo);
+  }
+  return geo;
+}
+
+function getPooledEdgesGeometry(l: number, h: number, w: number): THREE.EdgesGeometry {
+  const key = `${l}x${h}x${w}`;
+  let edges = edgesGeometryCache.get(key);
+  if (!edges) {
+    edges = new THREE.EdgesGeometry(getPooledBoxGeometry(l, h, w));
+    edges.userData.sharedPool = true;
+    edgesGeometryCache.set(key, edges);
+  }
+  return edges;
+}
+
+function getPooledBoxMaterial(size: number, color: string, isDark: boolean): THREE.MeshStandardMaterial {
+  const key = `${size}-${color}-${isDark}`;
+  let mat = boxMaterialCache.get(key);
+  if (!mat) {
+    const tex = getBoxTexture(size, color, isDark ? '#ffffff' : '#1e293b');
+    mat = new THREE.MeshStandardMaterial({
+      map: tex,
+      color: 0xffffff,
+      roughness: 0.65,
+      metalness: 0.15,
+    });
+    mat.userData.sharedPool = true;
+    boxMaterialCache.set(key, mat);
+  }
+  return mat;
+}
+
+function getPooledEdgeMaterial(isDark: boolean): THREE.LineBasicMaterial {
+  const key = isDark ? 'dark' : 'light';
+  let mat = edgeMaterialCache.get(key);
+  if (!mat) {
+    mat = new THREE.LineBasicMaterial({
+      color: isDark ? 0x05080f : 0x222222,
+      linewidth: 1.5,
+    });
+    mat.userData.sharedPool = true;
+    edgeMaterialCache.set(key, mat);
+  }
+  return mat;
+}
+
+function disposeGroupNonShared(group: THREE.Group) {
+  while (group.children.length > 0) {
+    const root = group.children[0];
+    group.remove(root);
+    root.traverse((obj) => {
+      const geo = (obj as any).geometry as THREE.BufferGeometry | undefined;
+      if (geo && !geo.userData?.sharedPool) {
+        geo.dispose();
+      }
+      const mat = (obj as any).material;
+      if (mat) {
+        const mats = Array.isArray(mat) ? mat : [mat];
+        for (const m of mats) {
+          if (!m.userData?.sharedPool) {
+            if (m.map && !m.userData?.sharedTexture) {
+              m.map.dispose();
+            }
+            m.dispose();
+          }
+        }
+      }
+    });
+  }
 }
 
 export const CargoHold3D = forwardRef<CargoHold3DRef, CargoHold3DProps>(({
@@ -105,36 +182,43 @@ export const CargoHold3D = forwardRef<CargoHold3DRef, CargoHold3DProps>(({
   const raycasterRef = useRef<THREE.Raycaster>(new THREE.Raycaster());
   const mouseRef = useRef<THREE.Vector2>(new THREE.Vector2());
   const hoveredMeshRef = useRef<THREE.Mesh | null>(null);
+  const hoveredOriginalMatRef = useRef<THREE.Material | THREE.Material[] | null>(null);
+  const hoverMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
+  const requestRenderRef = useRef<() => void>(() => {});
+  const lastRaycastTimeRef = useRef<number>(0);
 
-  // Expose camera control methods to parent
   useImperativeHandle(ref, () => ({
     resetCamera: () => {
       if (!cameraRef.current || !controlsRef.current) return;
       cameraRef.current.position.set(24, 20, 24);
       controlsRef.current.target.set(0, 3, 0);
       controlsRef.current.update();
+      requestRenderRef.current();
     },
     setTopView: () => {
       if (!cameraRef.current || !controlsRef.current) return;
       cameraRef.current.position.set(0, 32, 0.01);
       controlsRef.current.target.set(0, 0, 0);
       controlsRef.current.update();
+      requestRenderRef.current();
     },
     setIsometricView: () => {
       if (!cameraRef.current || !controlsRef.current) return;
       cameraRef.current.position.set(26, 18, 22);
       controlsRef.current.target.set(0, 3, 0);
       controlsRef.current.update();
+      requestRenderRef.current();
     },
     setSideView: () => {
       if (!cameraRef.current || !controlsRef.current) return;
       cameraRef.current.position.set(30, 8, 0);
       controlsRef.current.target.set(0, 3, 0);
       controlsRef.current.update();
+      requestRenderRef.current();
     },
   }));
 
-  // Initialize Three.js scene once
+  // Initialize Three.js scene once with on-demand idle-stop rendering
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
@@ -142,19 +226,16 @@ export const CargoHold3D = forwardRef<CargoHold3DRef, CargoHold3DProps>(({
     const width = container.clientWidth || 800;
     const height = container.clientHeight || 550;
 
-    // 1. Scene
     const scene = new THREE.Scene();
     sceneRef.current = scene;
 
     const isDark = theme === 'dark';
     scene.background = new THREE.Color(isDark ? 0x090e17 : 0xe5e7eb);
 
-    // 2. Camera
     const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 1000);
     camera.position.set(26, 20, 24);
     cameraRef.current = camera;
 
-    // 3. Renderer
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
       powerPreference: 'high-performance',
@@ -169,7 +250,6 @@ export const CargoHold3D = forwardRef<CargoHold3DRef, CargoHold3DProps>(({
 
     container.appendChild(renderer.domElement);
 
-    // 4. OrbitControls
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.05;
@@ -179,11 +259,8 @@ export const CargoHold3D = forwardRef<CargoHold3DRef, CargoHold3DProps>(({
     controls.maxPolarAngle = Math.PI / 2 + 0.05;
     controlsRef.current = controls;
 
-    // 5. Lighting
-    const ambientLight = new THREE.AmbientLight(
-      isDark ? 0x64748b : 0xffffff,
-      isDark ? 0.9 : 1.1
-    );
+    // Lighting
+    const ambientLight = new THREE.AmbientLight(isDark ? 0x64748b : 0xffffff, isDark ? 0.9 : 1.1);
     scene.add(ambientLight);
 
     const hemiLight = new THREE.HemisphereLight(
@@ -213,41 +290,65 @@ export const CargoHold3D = forwardRef<CargoHold3DRef, CargoHold3DProps>(({
     fillLight.position.set(-20, 20, -20);
     scene.add(fillLight);
 
-    // 6. Floor & Bay Basepads Group
     const floorGroup = new THREE.Group();
     scene.add(floorGroup);
     floorGroupRef.current = floorGroup;
 
-    // 7. Dynamic Boxes Group
     const boxesGroup = new THREE.Group();
     scene.add(boxesGroup);
     boxesGroupRef.current = boxesGroup;
 
-    // Resize handler
+    // On-demand render scheduler: runs damping frames and stops at 0% GPU when idle
+    let rafId: number | null = null;
+    let isDirty = true;
+
+    const renderLoop = () => {
+      rafId = null;
+      if (document.hidden) return;
+      const moved = controls.update();
+      if (moved || isDirty) {
+        isDirty = false;
+        renderer.render(scene, camera);
+        if (moved) {
+          rafId = requestAnimationFrame(renderLoop);
+        }
+      }
+    };
+
+    const scheduleRender = () => {
+      isDirty = true;
+      if (rafId === null && !document.hidden) {
+        rafId = requestAnimationFrame(renderLoop);
+      }
+    };
+
+    requestRenderRef.current = scheduleRender;
+    controls.addEventListener('change', scheduleRender);
+
     const handleResize = () => {
       if (!container || !rendererRef.current || !cameraRef.current) return;
       const w = container.clientWidth;
       const h = container.clientHeight;
+      if (w === 0 || h === 0) return;
       cameraRef.current.aspect = w / h;
       cameraRef.current.updateProjectionMatrix();
       rendererRef.current.setSize(w, h);
+      scheduleRender();
     };
 
     window.addEventListener('resize', handleResize);
-
-    // Animation Loop (pauses work when browser tab is backgrounded)
-    let animationFrameId: number;
-    const animate = () => {
-      animationFrameId = requestAnimationFrame(animate);
-      if (document.hidden) return;
-      controls.update();
-      renderer.render(scene, camera);
-    };
-    animate();
+    scheduleRender();
 
     return () => {
-      cancelAnimationFrame(animationFrameId);
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      controls.removeEventListener('change', scheduleRender);
       window.removeEventListener('resize', handleResize);
+      if (hoverMatRef.current) {
+        hoverMatRef.current.dispose();
+        hoverMatRef.current = null;
+      }
+      disposeGroupNonShared(floorGroup);
+      disposeGroupNonShared(boxesGroup);
       controls.dispose();
       renderer.dispose();
       if (renderer.domElement && renderer.domElement.parentNode) {
@@ -256,12 +357,13 @@ export const CargoHold3D = forwardRef<CargoHold3DRef, CargoHold3DProps>(({
     };
   }, []);
 
-  // Update Scene Theme (Background, Lights, Grid)
+  // Update Scene Theme
   useEffect(() => {
     const scene = sceneRef.current;
     if (!scene) return;
     const isDark = theme === 'dark';
     scene.background = new THREE.Color(isDark ? 0x090e17 : 0xe5e7eb);
+    requestRenderRef.current();
   }, [theme]);
 
   // Rebuild Floor & Bay Outlines when bays or theme change
@@ -269,23 +371,10 @@ export const CargoHold3D = forwardRef<CargoHold3DRef, CargoHold3DProps>(({
     const floorGroup = floorGroupRef.current;
     if (!floorGroup) return;
 
-    // Clear existing floor objects
-    while (floorGroup.children.length > 0) {
-      const obj = floorGroup.children[0];
-      floorGroup.remove(obj);
-      if ((obj as any).geometry) (obj as any).geometry.dispose();
-      if ((obj as any).material) {
-        if (Array.isArray((obj as any).material)) {
-          (obj as any).material.forEach((m: any) => m.dispose());
-        } else {
-          (obj as any).material.dispose();
-        }
-      }
-    }
+    disposeGroupNonShared(floorGroup);
 
     const isDark = theme === 'dark';
 
-    // 1. Outer Coordinate Grid (sc-cargo.space style)
     const gridHelper = new THREE.GridHelper(
       70,
       70,
@@ -295,24 +384,16 @@ export const CargoHold3D = forwardRef<CargoHold3DRef, CargoHold3DProps>(({
     gridHelper.position.y = 0;
     floorGroup.add(gridHelper);
 
-    // 2. Build Bay Footprints on the deck floor
-    // Layout bays side by side (e.g. Ironclad Assault has Left Bay & Right Bay)
-    const baySpacingZ = 2; // Central catwalk between parallel bays
+    const baySpacingZ = 2;
     const totalBays = bays.length || 1;
 
-    // Compute bounding footprint
     bays.forEach((bay, index) => {
       const bayLength = bay.rows || 15;
       const bayWidth = bay.cols || 6;
-
-      // Position: center the bays around (0,0)
-      const xOffset = -bayLength / 2;
-      // Stagger along Z: if 2 bays, place left at -bayWidth/2 - 1, right at +bayWidth/2 + 1
       const zOffset = totalBays > 1
         ? (index - (totalBays - 1) / 2) * (bayWidth + baySpacingZ)
         : 0;
 
-      // Bay Floor Plate
       const floorGeo = new THREE.PlaneGeometry(bayLength, bayWidth);
       const floorMat = new THREE.MeshStandardMaterial({
         color: isDark ? 0x111b2b : 0xd5dbe3,
@@ -325,8 +406,9 @@ export const CargoHold3D = forwardRef<CargoHold3DRef, CargoHold3DProps>(({
       floorMesh.receiveShadow = true;
       floorGroup.add(floorMesh);
 
-      // Bay Border Lines
-      const borderGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(bayLength, 0.05, bayWidth));
+      const tempBoxGeo = new THREE.BoxGeometry(bayLength, 0.05, bayWidth);
+      const borderGeo = new THREE.EdgesGeometry(tempBoxGeo);
+      tempBoxGeo.dispose();
       const borderMat = new THREE.LineBasicMaterial({
         color: isDark ? 0x38d9b9 : 0x64748b,
         linewidth: 2,
@@ -335,19 +417,18 @@ export const CargoHold3D = forwardRef<CargoHold3DRef, CargoHold3DProps>(({
       borderLines.position.set(0, 0.03, zOffset);
       floorGroup.add(borderLines);
 
-      // Inner Bay Coordinate Grid Overlay (1x1 SCU cells)
+      const maxDim = Math.max(bayLength, bayWidth);
       const innerGrid = new THREE.GridHelper(
-        Math.max(bayLength, bayWidth),
-        Math.max(bayLength, bayWidth),
+        maxDim,
+        maxDim,
         isDark ? 0x22354f : 0xb0b9c6,
         isDark ? 0x1a293e : 0xc2cbd6
       );
       innerGrid.position.set(0, 0.02, zOffset);
-      innerGrid.scale.set(bayLength / Math.max(bayLength, bayWidth), 1, bayWidth / Math.max(bayLength, bayWidth));
+      innerGrid.scale.set(bayLength / maxDim, 1, bayWidth / maxDim);
       floorGroup.add(innerGrid);
     });
 
-    // Add Floor Ship Name Decal (sc-cargo.space style)
     if (shipName) {
       const labelCanvas = document.createElement('canvas');
       labelCanvas.width = 512;
@@ -375,48 +456,34 @@ export const CargoHold3D = forwardRef<CargoHold3DRef, CargoHold3DProps>(({
       labelMesh.position.set(0, 0.035, 0);
       floorGroup.add(labelMesh);
     }
+
+    requestRenderRef.current();
   }, [bays, theme, shipName, cargoSCU]);
 
-  // Pack & Render 3D Cargo Boxes into Bays (sc-cargo.space Packing Simulation)
+  // Pack & Render 3D Cargo Boxes using pooled geometries & materials
   useEffect(() => {
     const boxesGroup = boxesGroupRef.current;
     if (!boxesGroup) return;
 
-    // Clear previous boxes
-    while (boxesGroup.children.length > 0) {
-      const obj = boxesGroup.children[0];
-      boxesGroup.remove(obj);
-      if ((obj as any).geometry) (obj as any).geometry.dispose();
-      if ((obj as any).material) {
-        if (Array.isArray((obj as any).material)) {
-          (obj as any).material.forEach((m: any) => m.dispose());
-        } else {
-          (obj as any).material.dispose();
-        }
-      }
-    }
+    hoveredMeshRef.current = null;
+    hoveredOriginalMatRef.current = null;
+    disposeGroupNonShared(boxesGroup);
 
     const isDark = theme === 'dark';
     const totalBays = bays.length || 1;
     const baySpacingZ = 2;
 
-    // Prepare packing items list sorted by size descending (32 -> 24 -> 16 -> 8 -> 4 -> 2 -> 1)
     const itemsToPack: { size: number; id: string }[] = [];
     const sizes = [32, 24, 16, 8, 4, 2, 1];
     let crateCounter = 0;
 
-    sizes.forEach((sz) => {
+    for (const sz of sizes) {
       const count = crateCounts[sz] || 0;
       for (let i = 0; i < count; i++) {
-        itemsToPack.push({
-          size: sz,
-          id: `box-${sz}-${crateCounter++}`,
-        });
+        itemsToPack.push({ size: sz, id: `box-${sz}-${crateCounter++}` });
       }
-    });
+    }
 
-    // Initialize 2D heightmap for each bay
-    // Heightmap tracks current stacking height at cell (x, z)
     const bayGrids = bays.map((bay, bayIdx) => {
       const length = bay.rows || 15;
       const width = bay.cols || 6;
@@ -424,51 +491,38 @@ export const CargoHold3D = forwardRef<CargoHold3DRef, CargoHold3DProps>(({
       const zOffset = totalBays > 1
         ? (bayIdx - (totalBays - 1) / 2) * (width + baySpacingZ)
         : 0;
-
-      // 2D grid of stacked heights
       const heights: number[][] = Array.from({ length }, () => Array(width).fill(0));
-
-      return {
-        bay,
-        bayIdx,
-        length,
-        width,
-        maxHeight,
-        zOffset,
-        heights,
-      };
+      return { bay, bayIdx, length, width, maxHeight, zOffset, heights };
     });
 
-    // Pack each crate into the best available bay slot
-    itemsToPack.forEach((item) => {
+    const sharedEdgeMat = getPooledEdgeMaterial(isDark);
+
+    for (const item of itemsToPack) {
       const spec = CRATE_SPECS[item.size] || CRATE_SPECS[1];
       let placed = false;
 
       for (const bGrid of bayGrids) {
         if (placed) break;
 
-        // Try orientations: normal (len x wid) or rotated (wid x len) if it fits
-        const orientations = [
-          { l: spec.len, w: spec.wid },
-          ...(spec.len !== spec.wid ? [{ l: spec.wid, w: spec.len }] : []),
-        ];
+        const orientations =
+          spec.len !== spec.wid
+            ? [{ l: spec.len, w: spec.wid }, { l: spec.wid, w: spec.len }]
+            : [{ l: spec.len, w: spec.wid }];
 
-        for (const orient of orientations) {
+        for (const { l, w } of orientations) {
           if (placed) break;
-          const { l, w } = orient;
 
-          // Scan coordinates (x, z) for lowest uniform stacking height
           let bestX = -1;
           let bestZ = -1;
           let minHeight = Infinity;
 
           for (let x = 0; x <= bGrid.length - l; x++) {
             for (let z = 0; z <= bGrid.width - w; z++) {
-              // Find max height in this footprint
               let maxHInFootprint = 0;
               for (let dx = 0; dx < l; dx++) {
                 for (let dz = 0; dz < w; dz++) {
-                  maxHInFootprint = Math.max(maxHInFootprint, bGrid.heights[x + dx][z + dz]);
+                  const h = bGrid.heights[x + dx][z + dz];
+                  if (h > maxHInFootprint) maxHInFootprint = h;
                 }
               }
 
@@ -481,50 +535,30 @@ export const CargoHold3D = forwardRef<CargoHold3DRef, CargoHold3DProps>(({
           }
 
           if (bestX !== -1 && bestZ !== -1) {
-            // Found placement!
             const placeY = minHeight;
-            // Update heights
             for (let dx = 0; dx < l; dx++) {
               for (let dz = 0; dz < w; dz++) {
                 bGrid.heights[bestX + dx][bestZ + dz] = placeY + spec.hei;
               }
             }
 
-            // Calculate 3D World Position
-            // Bay floor center is at X=0, Z=bGrid.zOffset
-            // Local (0,0) in bay is at X = -bGrid.length/2, Z = bGrid.zOffset - bGrid.width/2
             const worldX = -bGrid.length / 2 + bestX + l / 2;
             const worldY = placeY + spec.hei / 2;
             const worldZ = bGrid.zOffset - bGrid.width / 2 + bestZ + w / 2;
 
-            // Create Box Mesh
-            const boxGeo = new THREE.BoxGeometry(l, spec.hei, w);
+            const boxGeo = getPooledBoxGeometry(l, spec.hei, w);
             const boxColor = isDark ? spec.darkColor : spec.color;
-            const boxTexture = getBoxTexture(item.size, boxColor, isDark ? '#ffffff' : '#1e293b');
-
-            // Material with labeled texture and subtle roughness
-            const boxMat = new THREE.MeshStandardMaterial({
-              map: boxTexture,
-              color: 0xffffff,
-              roughness: 0.65,
-              metalness: 0.15,
-            });
+            const boxMat = getPooledBoxMaterial(item.size, boxColor, isDark);
 
             const boxMesh = new THREE.Mesh(boxGeo, boxMat);
             boxMesh.position.set(worldX, worldY, worldZ);
             boxMesh.castShadow = true;
             boxMesh.receiveShadow = true;
 
-            // Crisp Dark Edges (sc-cargo.space style)
-            const edgesGeo = new THREE.EdgesGeometry(boxGeo);
-            const edgesMat = new THREE.LineBasicMaterial({
-              color: isDark ? 0x05080f : 0x222222,
-              linewidth: 1.5,
-            });
-            const edgesLines = new THREE.LineSegments(edgesGeo, edgesMat);
+            const edgesGeo = getPooledEdgesGeometry(l, spec.hei, w);
+            const edgesLines = new THREE.LineSegments(edgesGeo, sharedEdgeMat);
             boxMesh.add(edgesLines);
 
-            // Store metadata for hover raycasting
             boxMesh.userData = {
               id: item.id,
               size: item.size,
@@ -538,47 +572,56 @@ export const CargoHold3D = forwardRef<CargoHold3DRef, CargoHold3DProps>(({
           }
         }
       }
-    });
+    }
+
+    requestRenderRef.current();
   }, [bays, crateCounts, theme]);
 
-  // Raycasting for interactive hover on 3D crates
+  const clearHoverHighlight = () => {
+    if (hoveredMeshRef.current && hoveredOriginalMatRef.current) {
+      hoveredMeshRef.current.material = hoveredOriginalMatRef.current;
+    }
+    hoveredMeshRef.current = null;
+    hoveredOriginalMatRef.current = null;
+  };
+
+  // Throttled raycasting for interactive hover on 3D crates
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const now = performance.now();
+    if (now - lastRaycastTimeRef.current < 32) return;
+    lastRaycastTimeRef.current = now;
+
     const container = mountRef.current;
     const camera = cameraRef.current;
     const boxesGroup = boxesGroupRef.current;
-    if (!container || !camera || !boxesGroup) return;
+    if (!container || !camera || !boxesGroup || boxesGroup.children.length === 0) return;
 
     const rect = container.getBoundingClientRect();
     mouseRef.current.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     mouseRef.current.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
 
     raycasterRef.current.setFromCamera(mouseRef.current, camera);
-    const intersects = raycasterRef.current.intersectObjects(boxesGroup.children, true);
+    const intersects = raycasterRef.current.intersectObjects(boxesGroup.children, false);
 
     if (intersects.length > 0) {
-      // Find parent Mesh
-      let hitMesh: THREE.Mesh | null = null;
-      for (const hit of intersects) {
-        if (hit.object instanceof THREE.Mesh && hit.object.userData?.size) {
-          hitMesh = hit.object;
-          break;
-        } else if (hit.object.parent instanceof THREE.Mesh && hit.object.parent.userData?.size) {
-          hitMesh = hit.object.parent;
-          break;
-        }
-      }
-
+      const hitMesh = intersects[0].object instanceof THREE.Mesh ? intersects[0].object : null;
       if (hitMesh && hitMesh.userData?.size) {
         if (hoveredMeshRef.current !== hitMesh) {
-          // Reset previous mesh
-          if (hoveredMeshRef.current && (hoveredMeshRef.current.material as any).emissive) {
-            ((hoveredMeshRef.current.material as any).emissive as THREE.Color).setHex(0x000000);
-          }
-          // Highlight current mesh
+          clearHoverHighlight();
           hoveredMeshRef.current = hitMesh;
-          if ((hitMesh.material as any).emissive) {
-            ((hitMesh.material as any).emissive as THREE.Color).setHex(theme === 'dark' ? 0x14b8a6 : 0x3b82f6);
+          hoveredOriginalMatRef.current = hitMesh.material;
+
+          const baseMat = hitMesh.material as THREE.MeshStandardMaterial;
+          if (!hoverMatRef.current) {
+            hoverMatRef.current = baseMat.clone();
+          } else {
+            hoverMatRef.current.map = baseMat.map;
+            hoverMatRef.current.needsUpdate = true;
           }
+          hoverMatRef.current.emissive.setHex(theme === 'dark' ? 0x14b8a6 : 0x3b82f6);
+          hitMesh.material = hoverMatRef.current;
+          requestRenderRef.current();
+
           onHoverBox?.({
             id: hitMesh.userData.id,
             size: hitMesh.userData.size,
@@ -591,22 +634,17 @@ export const CargoHold3D = forwardRef<CargoHold3DRef, CargoHold3DProps>(({
       }
     }
 
-    // No intersection
     if (hoveredMeshRef.current) {
-      if ((hoveredMeshRef.current.material as any).emissive) {
-        ((hoveredMeshRef.current.material as any).emissive as THREE.Color).setHex(0x000000);
-      }
-      hoveredMeshRef.current = null;
+      clearHoverHighlight();
+      requestRenderRef.current();
       onHoverBox?.(null);
     }
   };
 
   const handlePointerLeave = () => {
     if (hoveredMeshRef.current) {
-      if ((hoveredMeshRef.current.material as any).emissive) {
-        ((hoveredMeshRef.current.material as any).emissive as THREE.Color).setHex(0x000000);
-      }
-      hoveredMeshRef.current = null;
+      clearHoverHighlight();
+      requestRenderRef.current();
       onHoverBox?.(null);
     }
   };

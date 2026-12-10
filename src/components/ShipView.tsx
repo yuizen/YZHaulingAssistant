@@ -1,7 +1,22 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { HaulingContract, ShipPreset, CargoBayDefinition } from '../types';
-import { SHIPS_PRESETS } from '../data/shipsData';
-import { formatAuec, calculateContainerBreakdown } from '../utils/cargoMath';
+import {
+  SHIPS_PRESETS,
+  getShipBays,
+  getShipHaulingCapacity,
+  getShipVaultCapacity,
+  getShipManualOnlyCapacity,
+} from '../data/shipsData';
+import {
+  formatAuec,
+  calculateContainerBreakdown,
+  autoDistributeCratesToBays,
+  canPlaceCrateInBay,
+  getBayMaxBoxFit,
+  getBayMaxCountForSize,
+  getShipMaxCountForSize,
+  getPayloadRemainingCargoCrates,
+} from '../utils/cargoMath';
 import {
   Rocket,
   CheckCircle2,
@@ -14,11 +29,13 @@ import {
   Search,
   Layers,
   Shield,
-  Eye,
-  SlidersHorizontal,
-  Maximize2,
+  Lock,
+  Unlock,
+  RotateCcw,
+  GripVertical,
   Trash2,
   ExternalLink,
+  Ban,
 } from 'lucide-react';
 
 interface ShipViewProps {
@@ -30,15 +47,11 @@ interface ShipViewProps {
 }
 
 const CUSTOM_SHIPS_KEY = 'yx_custom_ships_v1';
+const CUSTOM_PLACEMENTS_KEY = 'yx_ship_crate_placements_v1';
 
 // Standard Star Citizen SCU Box Dimensions and Footprints
-// 1 SCU = 1.25m x 1.25m x 1.25m
-// 32 SCU = 4L x 2W x 4H (approx 8 units footprint)
-// 16 SCU = 2L x 2W x 4H
-// 8 SCU = 2L x 2W x 2H
-// 4 SCU = 2L x 2W x 1H
-// 2 SCU = 2L x 1W x 1H
-// 1 SCU = 1L x 1W x 1H
+// 1 SCU = 1.25m x 1.25m x 1.25m (1x1x1)
+// 2 SCU = 2x1x1 | 4 SCU = 2x2x1 | 8 SCU = 2x2x2 | 16 SCU = 4x2x2 | 24 SCU = 6x2x2 | 32 SCU = 8x2x2
 export interface CargoCrateItem {
   id: string;
   contractId: string;
@@ -108,7 +121,7 @@ const getCommodityColor = (commodity: string) => {
   };
 };
 
-export const ShipView: React.FC<ShipViewProps> = ({
+export const ShipView: React.FC<ShipViewProps> = React.memo(({
   contracts,
   onRemoveFromShip,
   onGoToNavMap,
@@ -138,15 +151,48 @@ export const ShipView: React.FC<ShipViewProps> = ({
     setInternalSelectedShipId(id);
     externalOnSelectShipId?.(id);
   };
-  const selectedShip = fleet.find((s) => s.id === selectedShipId) || fleet[0];
+  const selectedShip =
+    fleet.find((s) => s.id === selectedShipId) ||
+    fleet.find((s) => s.id === 'ironclad') ||
+    fleet[0];
 
   // Selected Active Bay for deep simulation view ('all' or bay.id)
   const [activeBayId, setActiveBayId] = useState<string>('all');
 
-  // Simulation Filter: 'collected' (only loaded into hold) vs 'all' (projected full manifest)
+  // Simulation Filter: 'collected' (only loaded into hold) vs 'projected' (full ship manifest)
   const [simFilter, setSimFilter] = useState<'collected' | 'projected'>('collected');
 
-  // Hovered / Inspected crate telemetry HUD
+  // Secure Vault Override (default FALSE: secure vaults excluded from hauling)
+  const [unlockVaultOverride, setUnlockVaultOverride] = useState<boolean>(false);
+
+  // Persistent per-ship manual drag-and-drop crate placements: { [shipId]: { [crateId]: bayId | 'unassigned' } }
+  const [customPlacementsByShip, setCustomPlacementsByShip] = useState<Record<string, Record<string, string>>>(() => {
+    try {
+      const saved = localStorage.getItem(CUSTOM_PLACEMENTS_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch (e) {
+      console.warn('Failed to load custom crate placements', e);
+    }
+    return {};
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CUSTOM_PLACEMENTS_KEY, JSON.stringify(customPlacementsByShip));
+    } catch (e) {
+      console.warn('Failed to save custom crate placements', e);
+    }
+  }, [customPlacementsByShip]);
+
+  // Active Drag / Move State
+  const [draggingCrateId, setDraggingCrateId] = useState<string | null>(null);
+  const [dragOverBayId, setDragOverBayId] = useState<string | null>(null);
+  const [dropErrorBanner, setDropErrorBanner] = useState<string | null>(null);
+
+  // Hovered / Inspected / Tap-to-move Crate Telemetry HUD
   const [inspectedCrate, setInspectedCrate] = useState<CargoCrateItem | null>(null);
 
   // Ship Filter combobox state
@@ -172,147 +218,212 @@ export const ShipView: React.FC<ShipViewProps> = ({
     return () => document.removeEventListener('pointerdown', handlePointerDown);
   }, []);
 
-  const shipContracts = contracts.filter((c) => c.inTruck && c.status !== 'completed');
+  // Auto-dismiss transient drop-rejection warning after 4 seconds
+  useEffect(() => {
+    if (!dropErrorBanner) return;
+    const t = setTimeout(() => setDropErrorBanner(null), 4000);
+    return () => clearTimeout(t);
+  }, [dropErrorBanner]);
 
-  // Compute total SCU, collected in hold, and pending to collect
-  let totalShipSCU = 0;
-  let scuCollected = 0;
-  let scuPending = 0;
+  const shipContracts = useMemo(
+    () => contracts.filter((c) => c.inTruck && c.status !== 'completed'),
+    [contracts]
+  );
 
-  for (const c of shipContracts) {
-    const cTotal = c.payloads.reduce((sum, p) => sum + p.qtySCU, 0);
-    totalShipSCU += cTotal;
+  const filteredFleet = useMemo(() => {
+    const q = shipFilter.trim().toLowerCase();
+    if (!q) return fleet;
+    return fleet.filter(
+      (ship) =>
+        ship.name.toLowerCase().includes(q) ||
+        ship.manufacturer.toLowerCase().includes(q) ||
+        ship.cargoSCU.toString().includes(q) ||
+        (ship.isConcept && 'concept'.includes(q))
+    );
+  }, [fleet, shipFilter]);
 
-    let cPickDone = 0;
-    let cDestDone = 0;
-    for (const p of c.payloads) {
-      if (p.pickups && p.pickups.length > 0) {
-        for (const pick of p.pickups) {
-          if (pick.completed) cPickDone += pick.scu;
-        }
-      } else {
-        const inBoxes = c.containers.filter((b) => b.collected).reduce((s, b) => s + b.size, 0);
-        cPickDone += inBoxes;
-      }
+  const { totalShipSCU, scuCollected, scuPending, scuDelivered, totalPayout } = useMemo(() => {
+    let remainingTotal = 0;
+    let collected = 0;
+    let pending = 0;
+    let delivered = 0;
+    let payout = 0;
 
-      if (p.destinations && p.destinations.length > 0) {
-        for (const dest of p.destinations) {
-          if (dest.completed) cDestDone += dest.scu;
-        }
-      }
+    for (const c of shipContracts) {
+      payout += c.payout;
+      c.payloads.forEach((_, pIdx) => {
+        const res = getPayloadRemainingCargoCrates(c, pIdx, selectedShip.maxContainerFit || 32);
+        remainingTotal += res.remainingSCU;
+        collected += res.inHoldSCU;
+        pending += res.toCollectSCU;
+        delivered += res.deliveredSCU;
+      });
     }
 
-    const cPendingPick = Math.max(0, cTotal - cPickDone);
-    const cInHold = Math.max(0, cPickDone - cDestDone);
+    return {
+      totalShipSCU: remainingTotal,
+      scuCollected: collected,
+      scuPending: pending,
+      scuDelivered: delivered,
+      totalPayout: payout,
+    };
+  }, [shipContracts, selectedShip.maxContainerFit]);
 
-    scuPending += cPendingPick;
-    scuCollected += cInHold;
-  }
+  // Authentic Cargo Grid Geometry & Vault Separation (sc-cargo.space verified)
+  const shipBays: CargoBayDefinition[] = useMemo(() => getShipBays(selectedShip), [selectedShip]);
+  const haulableSCU = useMemo(
+    () => getShipHaulingCapacity(selectedShip, false),
+    [selectedShip]
+  );
+  const vaultSCU = useMemo(() => getShipVaultCapacity(selectedShip), [selectedShip]);
+  const manualOnlySCU = useMemo(() => getShipManualOnlyCapacity(selectedShip), [selectedShip]);
+  const effectiveHaulCap = unlockVaultOverride ? haulableSCU + vaultSCU : haulableSCU;
 
-  const totalPayout = shipContracts.reduce((sum, c) => sum + c.payout, 0);
-  const isOverloaded = totalShipSCU > selectedShip.cargoSCU;
-  const capacityPercent = selectedShip.cargoSCU > 0
-    ? Math.min(100, Math.round((totalShipSCU / selectedShip.cargoSCU) * 100))
+  const isOverloaded = totalShipSCU > effectiveHaulCap;
+  const capacityPercent = effectiveHaulCap > 0
+    ? Math.min(100, Math.round((totalShipSCU / effectiveHaulCap) * 100))
     : 0;
 
-  // Resolve ship bays or synthesize standard default bays if undefined
-  const shipBays: CargoBayDefinition[] = useMemo(() => {
-    if (selectedShip.bays && selectedShip.bays.length > 0) {
-      return selectedShip.bays;
+  // Per-size ship-wide grid slot limits (e.g. Ironclad fits max 54 x 32-SCU even though total usable is 2,160 SCU)
+  const shipMaxSizeCounts = useMemo(() => {
+    const map: Record<number, number> = {};
+    for (const size of [32, 24, 16, 8, 4, 2, 1]) {
+      map[size] = getShipMaxCountForSize(shipBays, size, unlockVaultOverride);
     }
-    // Default fallback bay layout based on total cargoSCU
-    return [
-      {
-        id: `${selectedShip.id}-main-bay`,
-        name: 'Main Cargo Hold',
-        capacitySCU: selectedShip.cargoSCU,
-        rows: Math.max(8, Math.round(selectedShip.cargoSCU / 40)),
-        cols: 6,
-        height: 4,
-        color: '#38d9b9',
-        deckLabel: `MAIN DECK · ${selectedShip.cargoSCU} SCU`,
-      },
-    ];
-  }, [selectedShip]);
+    return map;
+  }, [shipBays, unlockVaultOverride]);
 
-  // Pack cargo boxes into the ship bays (sc-cargo.space simulator model)
-  const { packedBays, allCratesList, crateBreakdown } = useMemo(() => {
+  const shipCustomPlacements = useMemo(
+    () => customPlacementsByShip[selectedShip.id] || {},
+    [customPlacementsByShip, selectedShip.id]
+  );
+  const hasCustomPlacements = Object.keys(shipCustomPlacements).length > 0;
+
+  // Build deterministic crate list + distribute across valid 3D grids
+  const { packedBays, unassignedCrates, unassignedReasons, allCratesList, crateBreakdown } = useMemo(() => {
     const rawCrates: CargoCrateItem[] = [];
 
     for (const c of shipContracts) {
-      for (const p of c.payloads) {
-        // Collect origin and destination strings
+      c.payloads.forEach((p, pIdx) => {
         const originStr = p.pickups?.map((x) => x.location).join(', ') || p.origin || 'Origin';
         const destStr = p.destinations?.map((x) => x.location).join(', ') || p.destination || 'Destination';
+        const remaining = getPayloadRemainingCargoCrates(c, pIdx, selectedShip.maxContainerFit || 32);
 
-        // Check if container boxes exist for this contract
-        const boxes = c.containers && c.containers.length > 0
-          ? c.containers
-          : calculateContainerBreakdown(p.qtySCU, c.maxBox || selectedShip.maxContainerFit || 32);
-
-        boxes.forEach((box, idx) => {
+        remaining.crates.forEach((crate) => {
           rawCrates.push({
-            id: box.id || `${c.id}-box-${idx}`,
+            id: `${c.id}::${crate.id}`,
             contractId: c.id,
             contractName: c.name,
             commodity: p.commodity || 'General Cargo',
-            size: box.size,
-            collected: !!box.collected,
+            size: crate.size,
+            collected: crate.collected,
             origin: originStr,
             destination: destStr,
             bayId: '',
             bayName: '',
           });
         });
-      }
+      });
     }
 
-    // Filter crates based on simFilter
-    const candidateCrates = simFilter === 'collected'
-      ? rawCrates.filter((crate) => crate.collected)
-      : rawCrates;
+    const candidateCrates =
+      simFilter === 'collected'
+        ? rawCrates.filter((crate) => crate.collected)
+        : rawCrates;
 
-    // Distribute candidate crates into ship bays sequentially
-    const bayMap: Record<string, CargoCrateItem[]> = {};
-    shipBays.forEach((b) => {
-      bayMap[b.id] = [];
-    });
+    const { packedBays: baysMap, unassigned, unassignedReasons: reasons } = autoDistributeCratesToBays(
+      shipBays,
+      candidateCrates,
+      shipCustomPlacements,
+      { allowSecureVault: unlockVaultOverride }
+    );
 
-    let currentBayIdx = 0;
-    let currentBayUsage = 0;
-
-    for (const crate of candidateCrates) {
-      while (
-        currentBayIdx < shipBays.length - 1 &&
-        currentBayUsage + crate.size > shipBays[currentBayIdx].capacitySCU
-      ) {
-        currentBayIdx++;
-        currentBayUsage = 0;
-      }
-
-      const assignedBay = shipBays[currentBayIdx] || shipBays[0];
-      crate.bayId = assignedBay.id;
-      crate.bayName = assignedBay.name;
-      bayMap[assignedBay.id].push(crate);
-      currentBayUsage += crate.size;
-    }
-
-    // Count crate size breakdown (32, 16, 8, 4, 2, 1)
-    const breakdown: Record<number, number> = { 32: 0, 16: 0, 8: 0, 4: 0, 2: 0, 1: 0 };
+    const breakdown: Record<number, number> = { 32: 0, 24: 0, 16: 0, 8: 0, 4: 0, 2: 0, 1: 0 };
     candidateCrates.forEach((c) => {
-      if (breakdown[c.size] !== undefined) {
-        breakdown[c.size]++;
-      } else {
-        breakdown[c.size] = (breakdown[c.size] || 0) + 1;
-      }
+      breakdown[c.size] = (breakdown[c.size] || 0) + 1;
     });
 
     return {
-      packedBays: bayMap,
+      packedBays: baysMap,
+      unassignedCrates: unassigned,
+      unassignedReasons: reasons,
       allCratesList: candidateCrates,
       crateBreakdown: breakdown,
     };
-  }, [shipContracts, selectedShip, shipBays, simFilter]);
+  }, [shipContracts, selectedShip, shipBays, simFilter, shipCustomPlacements, unlockVaultOverride]);
+
+  const activeDragCrate = useMemo(() => {
+    if (!draggingCrateId) return null;
+    return allCratesList.find((c) => c.id === draggingCrateId) || null;
+  }, [draggingCrateId, allCratesList]);
+
+  // Evaluate whether a crate can be moved into a specific target bay
+  const checkDropAllowed = useCallback(
+    (bay: CargoBayDefinition, crate: CargoCrateItem): { allowed: boolean; reason?: string } => {
+      const existingCrates = (packedBays[bay.id] || []).filter((c) => c.id !== crate.id);
+      const currentSizes = existingCrates.map((c) => c.size);
+      return canPlaceCrateInBay(bay, currentSizes, crate.size, {
+        allowSecureVault: unlockVaultOverride,
+        allowManualOnly: true,
+      });
+    },
+    [packedBays, unlockVaultOverride]
+  );
+
+  // Move crate manually (via drag-drop or click-to-move button)
+  const handleMoveCrateToBay = useCallback(
+    (crateId: string, targetBayId: string) => {
+      const crate = allCratesList.find((c) => c.id === crateId);
+      if (!crate) return;
+
+      if (targetBayId === 'unassigned') {
+        setCustomPlacementsByShip((prev) => ({
+          ...prev,
+          [selectedShip.id]: {
+            ...(prev[selectedShip.id] || {}),
+            [crateId]: 'unassigned',
+          },
+        }));
+        setDropErrorBanner(null);
+        return;
+      }
+
+      const targetBay = shipBays.find((b) => b.id === targetBayId);
+      if (!targetBay) return;
+
+      if (crate.bayId === targetBay.id) return;
+
+      const validation = checkDropAllowed(targetBay, crate);
+      if (!validation.allowed) {
+        setDropErrorBanner(
+          `Blocked ${crate.size} SCU crate → ${targetBay.name}: ${validation.reason || 'Does not fit on this grid'}`
+        );
+        return;
+      }
+
+      setCustomPlacementsByShip((prev) => ({
+        ...prev,
+        [selectedShip.id]: {
+          ...(prev[selectedShip.id] || {}),
+          [crateId]: targetBay.id,
+        },
+      }));
+      setDropErrorBanner(null);
+      if (inspectedCrate?.id === crateId) {
+        setInspectedCrate({ ...crate, bayId: targetBay.id, bayName: targetBay.name });
+      }
+    },
+    [allCratesList, selectedShip.id, shipBays, checkDropAllowed, inspectedCrate]
+  );
+
+  const handleResetPlacements = useCallback(() => {
+    setCustomPlacementsByShip((prev) => {
+      const next = { ...prev };
+      delete next[selectedShip.id];
+      return next;
+    });
+    setDropErrorBanner(null);
+  }, [selectedShip.id]);
 
   const handleCreateCustomShip = (e: React.FormEvent) => {
     e.preventDefault();
@@ -325,18 +436,6 @@ export const ShipView: React.FC<ShipViewProps> = ({
       cargoSCU: Number(customSCU),
       maxContainerFit: Number(customMaxBox) || 32,
       gridConfig: customGridConfig.trim() || 'Customized Cargo Hold',
-      bays: [
-        {
-          id: `custom-bay-${Date.now()}`,
-          name: 'Main Cargo Deck',
-          capacitySCU: Number(customSCU),
-          rows: 15,
-          cols: 6,
-          height: 6,
-          color: '#38d9b9',
-          deckLabel: `CUSTOM DECK · ${customSCU} SCU`,
-        },
-      ],
     };
 
     const updated = [...fleet, newShip];
@@ -368,11 +467,10 @@ export const ShipView: React.FC<ShipViewProps> = ({
             <span>CARGO BAY GRID SIMULATOR</span>
           </h1>
           <p className="text-xs tracking-widest text-slate-400 font-mono mt-0.5">
-            STAR CITIZEN MAG-LOCK DECK & CONTAINER STACKING SIMULATION
+            SC-CARGO.SPACE MAG-LOCK GRID DIMENSIONS &amp; DRAG-AND-DROP STACKING
           </p>
         </div>
 
-        {/* Action button to plot nav map */}
         <button
           onClick={onGoToNavMap}
           className="px-3.5 py-1.5 rounded-xl bg-[#112429] hover:bg-[#16353d] border border-teal-500/40 hover:border-teal-400 text-teal-300 font-mono text-xs font-bold transition-all cursor-pointer flex items-center gap-2 self-start sm:self-auto shadow-[0_0_12px_rgba(56,217,185,0.15)]"
@@ -382,9 +480,8 @@ export const ShipView: React.FC<ShipViewProps> = ({
         </button>
       </div>
 
-      {/* Top 4 KPI Telemetry Strip: Collected, Pending, Total Capacity, Payout */}
+      {/* Top 4 KPI Telemetry Strip */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        {/* SCU Collected */}
         <div className="bg-[#0b1220] border border-[#1b2b45] rounded-xl p-3.5 relative overflow-hidden">
           <div className="text-[10px] uppercase font-mono tracking-wider text-teal-400 font-bold flex items-center justify-between">
             <span>SCU IN HOLD (LOADED)</span>
@@ -394,11 +491,10 @@ export const ShipView: React.FC<ShipViewProps> = ({
             {scuCollected}
           </div>
           <div className="text-[10px] text-slate-400 font-mono">
-            {allCratesList.length} crates mag-locked
+            {allCratesList.length - unassignedCrates.length} crates snapped · {unassignedCrates.length} off-grid
           </div>
         </div>
 
-        {/* SCU Pending */}
         <div className="bg-[#0b1220] border border-[#1b2b45] rounded-xl p-3.5 relative overflow-hidden">
           <div className="text-[10px] uppercase font-mono tracking-wider text-amber-400 font-bold flex items-center justify-between">
             <span>SCU PENDING PICKUP</span>
@@ -410,22 +506,24 @@ export const ShipView: React.FC<ShipViewProps> = ({
           <div className="text-[10px] text-slate-400 font-mono">SCU awaiting collection</div>
         </div>
 
-        {/* Total Ship Capacity */}
         <div className="bg-[#0b1220] border border-[#1b2b45] rounded-xl p-3.5 relative overflow-hidden">
-          <div className="text-[10px] uppercase font-mono tracking-wider text-slate-400">
-            SHIP CAPACITY FIT
+          <div className="text-[10px] uppercase font-mono tracking-wider text-slate-400 flex items-center justify-between">
+            <span>HAULABLE CAPACITY</span>
+            {vaultSCU > 0 && <Shield className="w-3.5 h-3.5 text-amber-400" />}
           </div>
           <div className="text-2xl font-bold font-mono text-white tabular-nums mt-1">
-            {totalShipSCU} / {selectedShip.cargoSCU}
+            {totalShipSCU} / {effectiveHaulCap}
           </div>
           <div className="text-[10px] text-slate-400 font-mono">
-            {selectedShip.cargoSCU - totalShipSCU >= 0
-              ? `${selectedShip.cargoSCU - totalShipSCU} SCU free`
-              : `${Math.abs(selectedShip.cargoSCU - totalShipSCU)} SCU OVER CAPACITY`}
+            {effectiveHaulCap - totalShipSCU >= 0
+              ? `${effectiveHaulCap - totalShipSCU} SCU free`
+              : `${Math.abs(effectiveHaulCap - totalShipSCU)} SCU OVER LIMIT`}
+            {scuDelivered > 0 ? ` · ${scuDelivered} SCU delivered` : ''}
+            {manualOnlySCU > 0 ? ` · +${manualOnlySCU} elev. manual` : ''}
+            {vaultSCU > 0 && !unlockVaultOverride ? ` · +${vaultSCU} vault excl.` : ''}
           </div>
         </div>
 
-        {/* Ship Payout */}
         <div className="bg-[#0b1220] border border-[#1b2b45] rounded-xl p-3.5 relative overflow-hidden">
           <div className="text-[10px] uppercase font-mono tracking-wider text-slate-400">
             TOTAL MANIFEST PAYOUT
@@ -457,7 +555,6 @@ export const ShipView: React.FC<ShipViewProps> = ({
               </button>
             </div>
 
-            {/* Filterable Ship Selector */}
             <div className="relative" data-ship-dropdown="true">
               <div
                 data-ship-trigger="true"
@@ -466,8 +563,13 @@ export const ShipView: React.FC<ShipViewProps> = ({
               >
                 <div className="flex items-center gap-2 truncate">
                   <span className="font-bold text-white truncate">{selectedShip.name}</span>
+                  {selectedShip.isConcept && (
+                    <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 shrink-0">
+                      CONCEPT
+                    </span>
+                  )}
                   <span className="text-teal-400 text-xs font-bold shrink-0">
-                    ({selectedShip.cargoSCU} SCU)
+                    ({haulableSCU} SCU{manualOnlySCU > 0 ? ` + ${manualOnlySCU}M` : ''}{vaultSCU > 0 ? ` + ${vaultSCU}V` : ''})
                   </span>
                 </div>
                 <Search className="w-3.5 h-3.5 text-slate-400 shrink-0 ml-1" />
@@ -493,14 +595,10 @@ export const ShipView: React.FC<ShipViewProps> = ({
                   </div>
 
                   <div className="divide-y divide-[#132035]">
-                    {fleet
-                      .filter(
-                        (ship) =>
-                          ship.name.toLowerCase().includes(shipFilter.toLowerCase()) ||
-                          ship.manufacturer.toLowerCase().includes(shipFilter.toLowerCase()) ||
-                          ship.cargoSCU.toString().includes(shipFilter)
-                      )
-                      .map((ship) => (
+                    {filteredFleet.map((ship) => {
+                      const sHaul = getShipHaulingCapacity(ship, false);
+                      const sVault = getShipVaultCapacity(ship);
+                      return (
                         <button
                           key={ship.id}
                           type="button"
@@ -509,6 +607,7 @@ export const ShipView: React.FC<ShipViewProps> = ({
                             setActiveBayId('all');
                             setIsShipDropdownOpen(false);
                             setShipFilter('');
+                            setDropErrorBanner(null);
                           }}
                           className={`w-full text-left px-3 py-2 text-xs font-mono flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                             ship.id === selectedShip.id
@@ -517,16 +616,29 @@ export const ShipView: React.FC<ShipViewProps> = ({
                           }`}
                         >
                           <div className="min-w-0">
-                            <div className="font-bold truncate text-white">{ship.name}</div>
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-bold truncate text-white">{ship.name}</span>
+                              {ship.isConcept && (
+                                <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 shrink-0">
+                                  CONCEPT
+                                </span>
+                              )}
+                            </div>
                             <div className="text-[10px] text-slate-400 truncate">{ship.manufacturer}</div>
                           </div>
-                          <div className="text-right shrink-0">
+                          <div className="text-right shrink-0 flex items-center gap-1.5">
                             <span className="text-teal-400 font-bold bg-teal-500/10 px-1.5 py-0.5 rounded border border-teal-500/30">
-                              {ship.cargoSCU} SCU
+                              {sHaul} SCU
                             </span>
+                            {sVault > 0 && (
+                              <span className="text-amber-300 text-[10px] bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/30">
+                                +{sVault}V
+                              </span>
+                            )}
                           </div>
                         </button>
-                      ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -535,21 +647,35 @@ export const ShipView: React.FC<ShipViewProps> = ({
 
           <div>
             <div className="text-[11px] font-mono text-slate-400 uppercase tracking-wider mb-1">
-              Manufacturer & Bay Specs
+              Manufacturer &amp; Grid Specs
             </div>
             <div className="text-xs font-mono text-slate-200">
-              <span className="text-teal-300 font-bold">{selectedShip.manufacturer}</span>
-              <div className="text-[11px] text-slate-400 truncate">{selectedShip.gridConfig}</div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-teal-300 font-bold">{selectedShip.manufacturer}</span>
+                {selectedShip.isConcept && (
+                  <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                    CONCEPT SHIP
+                  </span>
+                )}
+              </div>
+              <div className="text-[11px] text-slate-400 truncate" title={selectedShip.gridConfig}>
+                {selectedShip.gridConfig}
+              </div>
             </div>
           </div>
 
           <div className="text-right flex items-center justify-end gap-3">
             <div>
               <div className="text-[11px] font-mono text-slate-400 uppercase tracking-wider mb-1">
-                Max Container Size
+                Max Container / 32-SCU Cap
               </div>
               <div className="text-base font-bold font-mono text-teal-300">
-                {selectedShip.maxContainerFit} SCU Crate
+                {selectedShip.maxContainerFit} SCU Max
+                {shipMaxSizeCounts[32] > 0 && (
+                  <span className="text-xs text-slate-300 ml-1.5">
+                    ({shipMaxSizeCounts[32]}× 32-SCU)
+                  </span>
+                )}
               </div>
             </div>
             <a
@@ -557,19 +683,26 @@ export const ShipView: React.FC<ShipViewProps> = ({
               target="_blank"
               rel="noopener noreferrer"
               className="p-2 rounded-lg bg-[#070d18] border border-teal-500/30 text-teal-400 hover:text-white hover:border-teal-400 transition-colors"
-              title="Reference sc-cargo.space specifications"
+              title="Reference sc-cargo.space 3D cargo grid specifications"
             >
               <ExternalLink className="w-4 h-4" />
             </a>
           </div>
         </div>
 
-        {/* Capacity Bar */}
+        {/* Capacity Bar & Vault Exclusion Notice */}
         <div className="space-y-1.5 pt-2 border-t border-[#182740]">
-          <div className="flex items-center justify-between text-xs font-mono">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
             <span className="text-slate-300">
-              Cargo Deck Load: <strong className="text-white font-bold">{totalShipSCU}</strong> /{' '}
-              {selectedShip.cargoSCU} SCU
+              Haulable Cargo Deck: <strong className="text-white font-bold">{totalShipSCU}</strong> /{' '}
+              {effectiveHaulCap} SCU
+              {(vaultSCU > 0 || manualOnlySCU > 0) && (
+                <span className="text-[11px] text-amber-300/90 ml-2">
+                  ({selectedShip.cargoSCU} total
+                  {manualOnlySCU > 0 ? ` · ${manualOnlySCU} SCU Manual-Only Elevators Excluded` : ''}
+                  {vaultSCU > 0 ? ` · ${vaultSCU} SCU Secure Vault ${unlockVaultOverride ? 'Unlocked' : 'Excluded'}` : ''})
+                </span>
+              )}
             </span>
             <span
               className={`font-bold ${
@@ -599,69 +732,93 @@ export const ShipView: React.FC<ShipViewProps> = ({
             <div className="flex items-center gap-1.5 text-xs text-red-400 font-mono pt-1">
               <AlertTriangle className="w-4 h-4 shrink-0" />
               <span>
-                Warning: Total cargo ({totalShipSCU} SCU) exceeds {selectedShip.name} grid limit (
-                {selectedShip.cargoSCU} SCU)!
+                Warning: Total cargo ({totalShipSCU} SCU) exceeds {selectedShip.name} haulable limit ({effectiveHaulCap} SCU)!
               </span>
             </div>
           )}
         </div>
       </div>
 
-      {/* Crate Decomposition & Manifest Controls Bar (sc-cargo.space style) */}
+      {/* Crate Decomposition & Grid Limits Bar */}
       <div className="bg-[#0b1220] border border-[#1b2b45] rounded-xl p-4 space-y-3">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-[#182740]">
           <div>
             <div className="text-xs font-mono font-bold text-teal-400 uppercase tracking-wider flex items-center gap-2">
               <Layers className="w-4 h-4 text-teal-400" />
-              <span>LOADED SCU CRATE BREAKDOWN</span>
+              <span>LOADED SCU CRATE BREAKDOWN &amp; GRID LIMITS</span>
             </div>
             <div className="text-[11px] font-mono text-slate-400 mt-0.5">
-              Physical containers currently on ship mag-lock deck
+              Physical crate counts compared against sc-cargo.space ship grid max container capacity
             </div>
           </div>
 
-          {/* Simulation View Mode Switcher */}
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] font-mono text-slate-400 uppercase">Sim Mode:</span>
-            <div className="bg-[#070d17] p-1 rounded-lg border border-[#1a2c47] flex items-center gap-1">
+          {/* Controls: Secure Vault Lock Toggle + Sim Mode Switcher */}
+          <div className="flex items-center gap-2.5 flex-wrap">
+            {vaultSCU > 0 && (
               <button
                 type="button"
-                onClick={() => setSimFilter('collected')}
-                className={`px-2.5 py-1 rounded text-[11px] font-mono font-bold transition-all cursor-pointer ${
-                  simFilter === 'collected'
-                    ? 'bg-teal-500/20 text-teal-300 border border-teal-500/40 shadow-[0_0_8px_rgba(56,217,185,0.2)]'
-                    : 'text-slate-400 hover:text-white'
+                onClick={() => setUnlockVaultOverride((v) => !v)}
+                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-mono font-bold border flex items-center gap-1.5 transition-all cursor-pointer ${
+                  unlockVaultOverride
+                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/50'
+                    : 'bg-[#070d17] text-slate-400 hover:text-amber-300 border-[#1a2c47]'
                 }`}
+                title="By default, Secure Vaults are excluded while hauling. Toggle to inspect/allow manual small-crate stowing."
               >
-                IN HOLD ONLY ({scuCollected} SCU)
+                {unlockVaultOverride ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                <span>{unlockVaultOverride ? `Vault Unlocked (+${vaultSCU} SCU)` : `Secure Vault Excluded (${vaultSCU} SCU)`}</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setSimFilter('projected')}
-                className={`px-2.5 py-1 rounded text-[11px] font-mono font-bold transition-all cursor-pointer ${
-                  simFilter === 'projected'
-                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-[0_0_8px_rgba(245,158,11,0.2)]'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                FULL MANIFEST ({totalShipSCU} SCU)
-              </button>
+            )}
+
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-mono text-slate-400 uppercase">Sim Mode:</span>
+              <div className="bg-[#070d17] p-1 rounded-lg border border-[#1a2c47] flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setSimFilter('collected')}
+                  className={`px-2.5 py-1 rounded text-[11px] font-mono font-bold transition-all cursor-pointer ${
+                    simFilter === 'collected'
+                      ? 'bg-teal-500/20 text-teal-300 border border-teal-500/40 shadow-[0_0_8px_rgba(56,217,185,0.2)]'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  IN HOLD ONLY ({scuCollected} SCU)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSimFilter('projected')}
+                  className={`px-2.5 py-1 rounded text-[11px] font-mono font-bold transition-all cursor-pointer ${
+                    simFilter === 'projected'
+                      ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-[0_0_8px_rgba(245,158,11,0.2)]'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  FULL MANIFEST ({totalShipSCU} SCU)
+                </button>
+              </div>
             </div>
           </div>
         </div>
 
-        {/* Crate Tiles: 32, 16, 8, 4, 2, 1 SCU */}
-        <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-          {[32, 16, 8, 4, 2, 1].map((boxSize) => {
+        {/* Crate Tiles: 32, 24, 16, 8, 4, 2, 1 SCU with Ship Max Capacity Check */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+          {[32, 24, 16, 8, 4, 2, 1].map((boxSize) => {
             const count = crateBreakdown[boxSize] || 0;
             const totalVol = count * boxSize;
+            const maxOnShip = shipMaxSizeCounts[boxSize] || 0;
+            const overGridLimit = count > maxOnShip;
+
             return (
               <div
                 key={boxSize}
                 className={`rounded-lg p-2 border font-mono transition-all text-center ${
-                  count > 0
+                  overGridLimit
+                    ? 'bg-red-950/40 border-red-500/60 text-red-200'
+                    : count > 0
                     ? 'bg-[#0d1728] border-teal-500/40 text-teal-200'
-                    : 'bg-[#070c16] border-[#142338] text-slate-500 opacity-60'
+                    : maxOnShip === 0
+                    ? 'bg-[#060a12] border-[#111c2d] text-slate-600 opacity-55'
+                    : 'bg-[#070c16] border-[#142338] text-slate-500 opacity-75'
                 }`}
               >
                 <div className="text-[10px] uppercase font-bold tracking-wider">
@@ -670,8 +827,8 @@ export const ShipView: React.FC<ShipViewProps> = ({
                 <div className="text-xl font-bold font-mono text-white tabular-nums my-0.5">
                   ×{count}
                 </div>
-                <div className="text-[10px] text-teal-400/80">
-                  {totalVol} SCU total
+                <div className={`text-[10px] ${overGridLimit ? 'text-red-400 font-bold' : 'text-teal-400/80'}`}>
+                  {totalVol} SCU · Max {maxOnShip}
                 </div>
               </div>
             );
@@ -679,9 +836,9 @@ export const ShipView: React.FC<ShipViewProps> = ({
         </div>
       </div>
 
-      {/* Main Cargo Bay Simulation Canvas (sc-cargo.space style) */}
+      {/* Main Cargo Bay Simulation Canvas with Constraint-Validated Drag-and-Drop */}
       <div className="bg-[#0b1220] border border-[#1b2b45] rounded-xl p-5 space-y-4">
-        {/* Bay Navigation Switcher Tabs */}
+        {/* Bay Navigation Switcher Tabs + Reset Layout Button */}
         <div className="flex items-center justify-between flex-wrap gap-2 pb-3 border-b border-[#182740]">
           <div className="flex items-center gap-1.5 flex-wrap">
             <button
@@ -701,6 +858,8 @@ export const ShipView: React.FC<ShipViewProps> = ({
               const bayCrates = packedBays[bay.id] || [];
               const bayUsedSCU = bayCrates.reduce((s, c) => s + c.size, 0);
               const isSelected = activeBayId === bay.id;
+              const isVaultLocked = bay.isSecureVault && !unlockVaultOverride;
+              const isManualBay = Boolean(bay.isManualOnly);
 
               return (
                 <button
@@ -710,62 +869,221 @@ export const ShipView: React.FC<ShipViewProps> = ({
                   className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
                     isSelected
                       ? 'bg-teal-500/20 text-teal-300 border border-teal-500/50 shadow-[0_0_10px_rgba(56,217,185,0.25)]'
+                      : isVaultLocked || isManualBay
+                      ? 'bg-[#120e07] text-amber-400/85 border border-amber-600/35 hover:border-amber-500/60'
                       : 'bg-[#070d17] text-slate-400 hover:text-white border border-[#172740]'
                   }`}
                 >
                   <span className="w-2 h-2 rounded-full" style={{ backgroundColor: bay.color || '#38d9b9' }} />
-                  <span>{bay.deckLabel || bay.name}</span>
+                  <span>{bay.name}</span>
                   <span className="text-[10px] text-teal-400/80 ml-1">
-                    ({bayUsedSCU} / {bay.capacitySCU} SCU)
+                    ({bayUsedSCU}/{bay.capacitySCU})
                   </span>
                 </button>
               );
             })}
           </div>
 
-          <div className="text-[11px] font-mono text-slate-400 flex items-center gap-2">
-            <span className="flex items-center gap-1">
-              <span className="w-2 h-2 rounded bg-emerald-500 animate-pulse"></span>
-              <span>MAG-LOCKS ACTIVE</span>
+          <div className="flex items-center gap-3 text-[11px] font-mono">
+            {hasCustomPlacements && (
+              <button
+                type="button"
+                onClick={handleResetPlacements}
+                className="px-2.5 py-1 rounded-lg bg-[#0d1728] hover:bg-[#14233c] border border-teal-500/40 text-teal-300 hover:text-white flex items-center gap-1.5 cursor-pointer transition-colors"
+                title="Clear manual drag positions and auto-pack optimally"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Auto-Distribute Grids</span>
+              </button>
+            )}
+            <span className="text-slate-400 hidden sm:flex items-center gap-1.5">
+              <GripVertical className="w-3.5 h-3.5 text-teal-400" />
+              <span>Drag crates between compatible grids</span>
             </span>
           </div>
         </div>
 
-        {/* Inspected Crate Telemetry Floating Ribbon */}
-        {inspectedCrate && (
-          <div className="bg-[#08111e] border border-teal-500/50 rounded-xl p-3 text-xs font-mono flex items-center justify-between gap-4 animate-fadeIn shadow-xl">
-            <div className="flex items-center gap-3">
-              <div className="p-2 rounded bg-teal-500/10 border border-teal-500/40 text-teal-300 font-bold text-sm">
-                {inspectedCrate.size} SCU
-              </div>
-              <div>
-                <div className="font-bold text-white text-sm flex items-center gap-2">
-                  <span>{inspectedCrate.commodity}</span>
-                  <span className="text-[10px] px-1.5 py-0.2 rounded bg-teal-500/20 text-teal-300 border border-teal-500/30">
-                    MAG-LOCKED
-                  </span>
-                </div>
-                <div className="text-[11px] text-slate-400 mt-0.5">
-                  Contract: <span className="text-slate-200">{inspectedCrate.contractName}</span> · Deck: <span className="text-teal-300">{inspectedCrate.bayName}</span>
-                </div>
-              </div>
+        {/* Drop Rejection Feedback Toast */}
+        {dropErrorBanner && (
+          <div className="bg-red-950/70 border border-red-500/60 rounded-xl p-3 text-xs font-mono text-red-200 flex items-center justify-between gap-3 animate-fadeIn">
+            <div className="flex items-center gap-2">
+              <Ban className="w-4 h-4 text-red-400 shrink-0" />
+              <span>{dropErrorBanner}</span>
             </div>
-
-            <div className="text-right text-[11px] text-slate-400 hidden sm:block">
-              <div>Route: <span className="text-teal-300">{inspectedCrate.origin}</span> → <span className="text-purple-300">{inspectedCrate.destination}</span></div>
-              <div className="text-slate-500 text-[10px] mt-0.5">Status: {inspectedCrate.collected ? 'Loaded in Hold' : 'Allocated / Ready to Collect'}</div>
-            </div>
-
             <button
-              onClick={() => setInspectedCrate(null)}
-              className="text-slate-500 hover:text-white p-1"
+              type="button"
+              onClick={() => setDropErrorBanner(null)}
+              className="text-red-300 hover:text-white cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         )}
 
-        {/* Render Cargo Bays Blueprint Representation - Scales to 2 columns on wide monitors */}
+        {/* Unassigned / Overflow Staging Tray (Always rendered if crates don't fit on grid OR while dragging so user can unstage) */}
+        {(unassignedCrates.length > 0 || activeDragCrate) && (
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragOverBayId('unassigned');
+            }}
+            onDragLeave={() => {
+              if (dragOverBayId === 'unassigned') setDragOverBayId(null);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              const cid = draggingCrateId || e.dataTransfer.getData('text/plain');
+              setDragOverBayId(null);
+              setDraggingCrateId(null);
+              if (cid) handleMoveCrateToBay(cid, 'unassigned');
+            }}
+            className={`rounded-xl p-4 border-2 border-dashed transition-all space-y-2.5 ${
+              dragOverBayId === 'unassigned'
+                ? 'bg-amber-950/30 border-amber-400'
+                : unassignedCrates.length > 0
+                ? 'bg-red-950/20 border-red-500/50'
+                : 'bg-[#070c16] border-[#1d2e4a]'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+              <div className="flex items-center gap-2 font-bold">
+                <AlertTriangle className={`w-4 h-4 ${unassignedCrates.length > 0 ? 'text-red-400' : 'text-amber-400'}`} />
+                <span className={unassignedCrates.length > 0 ? 'text-red-300' : 'text-amber-300'}>
+                  OFF-GRID STAGING / DOES NOT FIT ({unassignedCrates.length} crates ·{' '}
+                  {unassignedCrates.reduce((s, c) => s + c.size, 0)} SCU)
+                </span>
+              </div>
+              <span className="text-[11px] text-slate-400">
+                Drop any crate here to temporarily unstage, or drag overflow crates into a grid that fits
+              </span>
+            </div>
+
+            {unassignedCrates.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {unassignedCrates.map((crate) => {
+                  const colTheme = getCommodityColor(crate.commodity);
+                  const reason = unassignedReasons[crate.id];
+                  const isInspected = inspectedCrate?.id === crate.id;
+                  return (
+                    <div
+                      key={crate.id}
+                      draggable
+                      onDragStart={(e) => {
+                        setDraggingCrateId(crate.id);
+                        e.dataTransfer.setData('text/plain', crate.id);
+                        e.dataTransfer.effectAllowed = 'move';
+                      }}
+                      onDragEnd={() => {
+                        setDraggingCrateId(null);
+                        setDragOverBayId(null);
+                      }}
+                      onClick={() => setInspectedCrate(crate)}
+                      title={reason}
+                      className={`px-2.5 py-2 rounded-lg border font-mono cursor-grab active:cursor-grabbing flex flex-col gap-1 min-w-[120px] ${
+                        isInspected
+                          ? 'bg-red-950/70 border-white shadow-[0_0_10px_rgba(255,255,255,0.3)]'
+                          : 'bg-[#0a101d] border-red-500/50 hover:border-red-400'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={`text-[10px] font-bold px-1.5 rounded ${colTheme.badge}`}>
+                          {crate.size} SCU
+                        </span>
+                        <GripVertical className="w-3 h-3 text-slate-500" />
+                      </div>
+                      <div className={`text-[11px] font-bold truncate ${colTheme.text}`}>
+                        {crate.commodity}
+                      </div>
+                      <div className="text-[9px] text-red-300/90 leading-tight max-w-[160px]">
+                        {reason}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Inspected Crate Telemetry Floating Ribbon + Quick Move Target Picker */}
+        {inspectedCrate && (
+          <div className="bg-[#08111e] border border-teal-500/50 rounded-xl p-3 text-xs font-mono space-y-2.5 animate-fadeIn shadow-xl">
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="p-2 rounded bg-teal-500/10 border border-teal-500/40 text-teal-300 font-bold text-sm">
+                  {inspectedCrate.size} SCU
+                </div>
+                <div>
+                  <div className="font-bold text-white text-sm flex items-center gap-2">
+                    <span>{inspectedCrate.commodity}</span>
+                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-teal-500/20 text-teal-300 border border-teal-500/30">
+                      {inspectedCrate.bayId === 'unassigned' ? 'OFF-GRID' : 'MAG-LOCKED'}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-400 mt-0.5">
+                    Contract: <span className="text-slate-200">{inspectedCrate.contractName}</span> · Deck:{' '}
+                    <span className="text-teal-300">{inspectedCrate.bayName}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="text-right text-[11px] text-slate-400 hidden sm:block">
+                <div>
+                  Route: <span className="text-teal-300">{inspectedCrate.origin}</span> →{' '}
+                  <span className="text-purple-300">{inspectedCrate.destination}</span>
+                </div>
+                <div className="text-slate-500 text-[10px] mt-0.5">
+                  Drag crate or pick target bay below to relocate
+                </div>
+              </div>
+
+              <button
+                onClick={() => setInspectedCrate(null)}
+                className="text-slate-500 hover:text-white p-1 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Quick Click-to-Move Bar for Touch/Precision Control */}
+            <div className="flex items-center gap-1.5 flex-wrap pt-2 border-t border-[#162742]">
+              <span className="text-[10px] text-slate-500 uppercase mr-1">Move {inspectedCrate.size}-SCU to:</span>
+              {shipBays.map((bay) => {
+                const isCurrent = inspectedCrate.bayId === bay.id;
+                const check = checkDropAllowed(bay, inspectedCrate);
+                return (
+                  <button
+                    key={bay.id}
+                    type="button"
+                    disabled={isCurrent || !check.allowed}
+                    onClick={() => handleMoveCrateToBay(inspectedCrate.id, bay.id)}
+                    title={isCurrent ? 'Current bay' : check.allowed ? `Move to ${bay.name}` : check.reason}
+                    className={`px-2 py-1 rounded text-[10px] font-bold border transition-all ${
+                      isCurrent
+                        ? 'bg-teal-500/25 text-teal-200 border-teal-400/60 cursor-default'
+                        : check.allowed
+                        ? 'bg-[#0b1628] hover:bg-teal-500/20 text-slate-200 hover:text-teal-200 border-[#1e3456] hover:border-teal-400 cursor-pointer'
+                        : 'bg-[#070b14] text-slate-600 border-[#131d2f] cursor-not-allowed line-through'
+                    }`}
+                  >
+                    {bay.name}
+                  </button>
+                );
+              })}
+              {inspectedCrate.bayId !== 'unassigned' && (
+                <button
+                  type="button"
+                  onClick={() => handleMoveCrateToBay(inspectedCrate.id, 'unassigned')}
+                  className="px-2 py-1 rounded text-[10px] font-bold border bg-[#130e08] hover:bg-amber-950/60 text-amber-300 border-amber-600/40 cursor-pointer"
+                >
+                  Unstage Off-Grid
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Render Cargo Bays Blueprint Representation */}
         <div className={activeBayId === 'all' ? 'grid grid-cols-1 xl:grid-cols-2 gap-5 2xl:gap-6' : 'space-y-6'}>
           {shipBays
             .filter((bay) => activeBayId === 'all' || activeBayId === bay.id)
@@ -775,24 +1093,88 @@ export const ShipView: React.FC<ShipViewProps> = ({
               const bayCapacity = bay.capacitySCU;
               const bayPct = bayCapacity > 0 ? Math.min(100, Math.round((bayUsedSCU / bayCapacity) * 100)) : 0;
 
+              const bayMax32 = getBayMaxCountForSize(bay, 32);
+              const bayUsed32 = crates.filter((c) => c.size === 32).length;
+              const bayMaxSingleBox = getBayMaxBoxFit(bay);
+              const isVaultLocked = bay.isSecureVault && !unlockVaultOverride;
+
+              // Live drag validation feedback for this specific bay
+              const dragCheck =
+                activeDragCrate && activeDragCrate.bayId !== bay.id
+                  ? checkDropAllowed(bay, activeDragCrate)
+                  : null;
+              const isDropHover = dragOverBayId === bay.id;
+
               return (
                 <div
                   key={bay.id}
-                  className="bg-[#070d18] border border-[#1b2b45] rounded-xl p-4 space-y-3 relative overflow-hidden"
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    if (dragOverBayId !== bay.id) setDragOverBayId(bay.id);
+                  }}
+                  onDragLeave={() => {
+                    if (dragOverBayId === bay.id) setDragOverBayId(null);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const cid = draggingCrateId || e.dataTransfer.getData('text/plain');
+                    setDragOverBayId(null);
+                    setDraggingCrateId(null);
+                    if (cid) handleMoveCrateToBay(cid, bay.id);
+                  }}
+                  className={`rounded-xl p-4 space-y-3 relative overflow-hidden border transition-all ${
+                    dragCheck
+                      ? dragCheck.allowed
+                        ? isDropHover
+                          ? 'bg-[#091c22] border-emerald-400 shadow-[0_0_20px_rgba(16,185,129,0.25)]'
+                          : 'bg-[#07131a] border-emerald-500/50'
+                        : isDropHover
+                        ? 'bg-red-950/30 border-red-500 shadow-[0_0_16px_rgba(239,68,68,0.25)]'
+                        : 'bg-[#0a0b12] border-red-500/35 opacity-80'
+                      : isVaultLocked
+                      ? 'bg-[#0b0a08] border-amber-600/40'
+                      : 'bg-[#070d18] border-[#1b2b45]'
+                  }`}
                 >
                   {/* Bay Header */}
-                  <div className="flex items-center justify-between pb-2 border-b border-[#142338]">
-                    <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#142338]">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <div
-                        className="w-2.5 h-2.5 rounded-sm"
+                        className="w-2.5 h-2.5 rounded-sm shrink-0"
                         style={{ backgroundColor: bay.color || '#38d9b9' }}
                       />
                       <h4 className="font-scifi text-sm font-bold text-white tracking-wider uppercase">
                         {bay.name}
                       </h4>
                       <span className="text-[10px] font-mono text-slate-400 px-1.5 py-0.5 bg-[#0e1726] rounded border border-[#1c2d46]">
-                        {bay.deckLabel}
+                        {bay.rows}×{bay.cols}×{bay.height} SCU · Max {bayMaxSingleBox}-SCU
                       </span>
+                      {bayMax32 > 0 && !bay.isSecureVault && !bay.isManualOnly && (
+                        <span
+                          className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border ${
+                            bayUsed32 >= bayMax32
+                              ? 'bg-amber-950/60 text-amber-300 border-amber-500/40'
+                              : 'bg-[#0c1a24] text-teal-300 border-teal-500/30'
+                          }`}
+                        >
+                          32-SCU: {bayUsed32}/{bayMax32}
+                        </span>
+                      )}
+                      {bay.isManualOnly && (
+                        <span
+                          title={bay.exclusionNote || 'Excluded from automatic hauling; drag crates here manually.'}
+                          className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/45 flex items-center gap-1"
+                        >
+                          <AlertTriangle className="w-3 h-3" />
+                          <span>MANUAL ONLY · BUGGY GRID</span>
+                        </span>
+                      )}
+                      {bay.isSecureVault && (
+                        <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/40 flex items-center gap-1">
+                          {isVaultLocked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                          <span>{isVaultLocked ? 'SECURE VAULT · EXCLUDED' : 'SECURE VAULT · UNLOCKED'}</span>
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-3 text-xs font-mono">
@@ -805,28 +1187,74 @@ export const ShipView: React.FC<ShipViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Visual Cargo Deck Grid (sc-cargo.space layout) */}
-                  <div className="relative rounded-lg bg-[#040810] border border-[#15233a] p-3 overflow-x-auto min-h-[160px]">
-                    {/* Industrial Deck Floor Markings */}
+                  {/* Drag Target Validation Strip */}
+                  {dragCheck && (
+                    <div
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-mono font-bold flex items-center gap-2 ${
+                        dragCheck.allowed
+                          ? 'bg-emerald-950/60 text-emerald-300 border border-emerald-500/40'
+                          : 'bg-red-950/60 text-red-300 border border-red-500/40'
+                      }`}
+                    >
+                      {dragCheck.allowed ? (
+                        <>
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                          <span>COMPATIBLE GRID · Drop {activeDragCrate?.size} SCU crate here</span>
+                        </>
+                      ) : (
+                        <>
+                          <Ban className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                          <span>CANNOT PLACE HERE · {dragCheck.reason}</span>
+                        </>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Visual Cargo Deck Grid */}
+                  <div className="relative rounded-lg bg-[#040810] border border-[#15233a] p-3 overflow-x-auto min-h-[150px]">
                     <div className="absolute inset-0 bg-[radial-gradient(#182844_1px,transparent_1px)] [background-size:16px_16px] opacity-40 pointer-events-none" />
 
                     {crates.length === 0 ? (
-                      <div className="py-12 text-center text-xs font-mono text-slate-500 space-y-1 relative z-10">
-                        <Box className="w-8 h-8 text-slate-600 mx-auto mb-1 stroke-1" />
-                        <p className="text-slate-400 font-bold">CARGO BAY CLEAR · NO CONTAINERS LOADED</p>
-                        <p className="text-[10px] text-slate-600">
-                          {simFilter === 'collected'
-                            ? 'Collect cargo in the Locations or Hauling tab to populate this deck'
-                            : 'No contracts currently assigned to this ship'}
-                        </p>
+                      <div className="py-10 text-center text-xs font-mono text-slate-500 space-y-1 relative z-10">
+                        {isVaultLocked ? (
+                          <>
+                            <Shield className="w-7 h-7 text-amber-500/60 mx-auto mb-1 stroke-1.5" />
+                            <p className="text-amber-300/90 font-bold">
+                              SECURE VAULT · RESERVED OUTSIDE HAULING ({bay.capacitySCU} SCU)
+                            </p>
+                            <p className="text-[10px] text-slate-500">
+                              Excluded from hauling capacity ({haulableSCU} SCU usable). Unlock above only if storing personal boxes (≤{bayMaxSingleBox} SCU).
+                            </p>
+                          </>
+                        ) : bay.isManualOnly ? (
+                          <>
+                            <AlertTriangle className="w-7 h-7 text-amber-500/75 mx-auto mb-1 stroke-1.5" />
+                            <p className="text-amber-300 font-bold">
+                              MANUAL-ONLY GRID · EXCLUDED FROM AUTO-HAULING ({bay.capacitySCU} SCU)
+                            </p>
+                            <p className="text-[10px] text-slate-400 max-w-md mx-auto">
+                              {bay.exclusionNote || 'Excluded due to in-game grid instability.'} Drag or click-to-move crates (≤{bayMaxSingleBox} SCU) here manually if needed.
+                            </p>
+                          </>
+                        ) : (
+                          <>
+                            <Box className="w-8 h-8 text-slate-600 mx-auto mb-1 stroke-1" />
+                            <p className="text-slate-400 font-bold">CARGO BAY CLEAR · NO CONTAINERS LOADED</p>
+                            <p className="text-[10px] text-slate-600">
+                              {simFilter === 'collected'
+                                ? 'Collect cargo or drag crates into this bay'
+                                : 'Drop compatible crates here or assign contracts to ship'}
+                            </p>
+                          </>
+                        )}
                       </div>
                     ) : (
                       <div className="flex flex-wrap gap-2.5 relative z-10">
                         {crates.map((crate) => {
                           const colTheme = getCommodityColor(crate.commodity);
                           const isInspected = inspectedCrate?.id === crate.id;
+                          const isBeingDragged = draggingCrateId === crate.id;
 
-                          // Container visual scale based on Star Citizen box size
                           const widthClass =
                             crate.size >= 32
                               ? 'w-36 min-h-[85px]'
@@ -841,18 +1269,35 @@ export const ShipView: React.FC<ShipViewProps> = ({
                           return (
                             <div
                               key={crate.id}
-                              onMouseEnter={() => setInspectedCrate(crate)}
+                              draggable
+                              onDragStart={(e) => {
+                                setDraggingCrateId(crate.id);
+                                setInspectedCrate(crate);
+                                e.dataTransfer.setData('text/plain', crate.id);
+                                e.dataTransfer.effectAllowed = 'move';
+                              }}
+                              onDragEnd={() => {
+                                setDraggingCrateId(null);
+                                setDragOverBayId(null);
+                              }}
+                              onMouseEnter={() => {
+                                if (!draggingCrateId) setInspectedCrate(crate);
+                              }}
                               onClick={() => setInspectedCrate(crate)}
                               className={`${widthClass} ${colTheme.bg} border ${
-                                isInspected ? 'border-white shadow-[0_0_12px_rgba(255,255,255,0.4)] scale-[1.02]' : colTheme.border
-                              } rounded-lg p-2 flex flex-col justify-between transition-all cursor-pointer relative group`}
+                                isBeingDragged
+                                  ? 'opacity-45 border-dashed border-white'
+                                  : isInspected
+                                  ? 'border-white shadow-[0_0_12px_rgba(255,255,255,0.4)] scale-[1.02]'
+                                  : colTheme.border
+                              } rounded-lg p-2 flex flex-col justify-between transition-all cursor-grab active:cursor-grabbing relative group select-none`}
                             >
-                              {/* Top Bar: Size & Mag-lock */}
+                              {/* Top Bar: Size & Drag Handle */}
                               <div className="flex items-center justify-between">
                                 <span className={`text-[10px] font-mono font-bold px-1 rounded ${colTheme.badge}`}>
                                   {crate.size}
                                 </span>
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_4px_#34d399]" />
+                                <GripVertical className="w-3 h-3 text-slate-500 group-hover:text-slate-200 transition-colors" />
                               </div>
 
                               {/* Center: Commodity Title */}
@@ -867,7 +1312,7 @@ export const ShipView: React.FC<ShipViewProps> = ({
 
                               {/* Bottom: Deck Mag-lock Footer */}
                               <div className="text-[8px] font-mono uppercase tracking-wider text-slate-500 flex items-center justify-between pt-1 border-t border-white/10">
-                                <span>MAG-LOCKED</span>
+                                <span>{shipCustomPlacements[crate.id] ? 'MANUAL' : 'MAG-LOCK'}</span>
                                 <span className="text-slate-400 font-bold">{crate.size} SCU</span>
                               </div>
                             </div>
@@ -882,7 +1327,7 @@ export const ShipView: React.FC<ShipViewProps> = ({
         </div>
       </div>
 
-      {/* Loaded Manifest Contracts (Collapsible list with instant remove action) */}
+      {/* Loaded Manifest Contracts */}
       <div className="bg-[#0b1220] border border-[#1b2b45] rounded-xl p-5 space-y-4">
         <div className="flex items-center justify-between pb-2 border-b border-[#182740]">
           <div>
@@ -904,7 +1349,7 @@ export const ShipView: React.FC<ShipViewProps> = ({
 
         {shipContracts.length === 0 ? (
           <div className="p-6 text-center text-xs font-mono text-slate-400 bg-[#070d18] rounded-xl border border-[#17253b]">
-            No contracts currently loaded on {selectedShip.name}. Go to the Hauling tab and click &quot;+ IN SHIP&quot; on any contract to allocate cargo.
+            No contracts currently loaded on {selectedShip.name}. Go to the Hauling tab and click &quot;+ ADD TO SHIP&quot; on any contract to allocate cargo.
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -924,7 +1369,11 @@ export const ShipView: React.FC<ShipViewProps> = ({
 
                 if (p.destinations && p.destinations.length > 0) {
                   for (const dest of p.destinations) {
-                    if (dest.completed) cDestDone += dest.scu;
+                    if (dest.completed) {
+                      cDestDone += dest.scu;
+                    } else if (dest.deliveredScu && dest.deliveredScu > 0) {
+                      cDestDone += Math.min(dest.scu, dest.deliveredScu);
+                    }
                   }
                 }
               }
@@ -1079,4 +1528,6 @@ export const ShipView: React.FC<ShipViewProps> = ({
       )}
     </div>
   );
-};
+});
+
+ShipView.displayName = 'ShipView';

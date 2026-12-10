@@ -50,36 +50,22 @@ export type { LocationEntry };
 
 const ELEVATOR_TYPE_CACHE = new Map<string, 'external' | 'internal'>();
 const EXTERNAL_ELEVATOR_KEYWORDS = [
-  'checkmate',
-  'gaslight',
-  'megumi',
-  'orbituary',
-  'obituary',
-  'ruin station',
   'port tressler',
   'everus harbor',
   'baijini point',
   'seraphim',
-  'grim hex',
-  'levski',
-  'cru-l1',
-  'cru-l4',
-  'cru-l5',
-  'hur-l1',
-  'hur-l2',
-  'hur-l3',
-  'hur-l4',
-  'hur-l5',
-  'arc-l1',
-  'arc-l2',
-  'arc-l3',
-  'arc-l4',
-  'arc-l5',
-  'mic-l1',
-  'mic-l2',
-  'mic-l3',
-  'mic-l4',
-  'mic-l5',
+  'checkmate',
+  'orbituary',
+  'obituary',
+  'ruin station',
+  'gaslight',
+  'megumi',
+  'levski - grand barter',
+  'pyro gateway',
+  'stanton gateway',
+  'nyx gateway',
+  'terra gateway',
+  'magnus gateway',
 ] as const;
 
 export function getCargoElevatorType(locationName: string): 'external' | 'internal' {
@@ -88,15 +74,34 @@ export function getCargoElevatorType(locationName: string): 'external' | 'intern
   const cached = ELEVATOR_TYPE_CACHE.get(norm);
   if (cached) return cached;
 
-  // Space stations and orbital platforms equipped with external freight elevators and landing docks
-  const result: 'external' | 'internal' = EXTERNAL_ELEVATOR_KEYWORDS.some((kw) => norm.includes(kw))
-    ? 'external'
-    : 'internal';
+  // Prefer explicit database record first so sub-locations never false-match parent keywords
+  const entry = findLocationEntry(norm);
+  const result: 'external' | 'internal' =
+    entry?.cargoElevator ??
+    (EXTERNAL_ELEVATOR_KEYWORDS.some((kw) => norm.includes(kw)) ? 'external' : 'internal');
 
   if (ELEVATOR_TYPE_CACHE.size < 500) {
     ELEVATOR_TYPE_CACHE.set(norm, result);
   }
   return result;
+}
+
+export function getCargoElevatorLabel(
+  type: 'external' | 'internal',
+  variant: 'full' | 'compact' = 'full'
+): string {
+  if (variant === 'compact') {
+    return type === 'external' ? 'EXT & INT ELEVATORS' : 'INTERNAL ELEVATOR ONLY';
+  }
+  return type === 'external'
+    ? 'External & Internal Cargo Elevators'
+    : 'Internal Cargo Elevator ONLY';
+}
+
+export function getCargoElevatorTooltip(type: 'external' | 'internal'): string {
+  return type === 'external'
+    ? 'External & Internal Cargo Elevators (Open Loading Dock + Hangars)'
+    : 'Internal Cargo Elevator ONLY (Hangar / Surface Pad — No External Loading Dock)';
 }
 
 export interface StationOperationalInfo {
@@ -129,8 +134,8 @@ function computeStationOperationalInfo(loc: LocationEntry): StationOperationalIn
   if (name.includes('grim hex')) {
     return {
       category: 'Outlaw Asteroid Haven & Pirate Station',
-      hangars: 'Hidden Asteroid Hangars & Open Pads (S1–S5)',
-      services: ['External & Internal Cargo Elevators', 'NQA Black Market Kiosk', 'Skutters Weaponry', "Dumper's Depot Components", 'KC Trending Outfitter', 'EZ-Hab Suites'],
+      hangars: 'Hidden Asteroid Hangars (S1–S5) — Internal Cargo Elevator ONLY',
+      services: ['Internal Cargo Elevator ONLY (Hangars)', 'NQA Black Market Kiosk', 'Skutters Weaponry', "Dumper's Depot Components", 'KC Trending Outfitter', 'EZ-Hab Suites'],
       medical: 'Clinch Medical Clinic (Tier 2/3 Regen Beds)',
       refuelRepair: true,
       trading: 'Contraband & Unregulated Commodity Terminals',
@@ -141,8 +146,8 @@ function computeStationOperationalInfo(loc: LocationEntry): StationOperationalIn
   if (name.includes('ruin station') || name.includes('checkmate')) {
     return {
       category: 'Pirate Citadel & Deep Space Fortress',
-      hangars: 'Reinforced Open Pads & Spaced Hangars (S1–S5)',
-      services: ['External Freight Elevators', 'Black Market Trade Terminals', 'Rough & Ready Chop-Shop', 'Underground Armory', 'Outlaw Habitation'],
+      hangars: 'External Loading Docks & Hangars (S1–S5)',
+      services: ['External & Internal Cargo Elevators (Loading Dock + Hangars)', 'Cargo Deck & Refinery Deck', 'Black Market Trade Terminals', 'Rough & Ready Chop-Shop', 'Underground Armory', 'Outlaw Habitation'],
       medical: 'Frontier MedBay (Makeshift Trauma Beds)',
       refuelRepair: true,
       trading: 'Stolen Cargo, Scrap & Contraband Exchange',
@@ -153,8 +158,8 @@ function computeStationOperationalInfo(loc: LocationEntry): StationOperationalIn
   if (name.includes('gaslight') || name.includes('megumi') || name.includes('orbituary') || name.includes('obituary')) {
     return {
       category: 'Frontier Deep-Space Orbital Depot',
-      hangars: 'Open Docking Pads & Exterior Spines',
-      services: ['External Cargo Elevators', 'Auxiliary Fueling Depots', 'Frontier Survival Outfitters', 'NQA Trade Kiosks'],
+      hangars: 'External Loading Docks & Hangars',
+      services: ['External & Internal Cargo Elevators (Loading Dock + Hangars)', 'Cargo Deck Services', 'Auxiliary Fueling Depots', 'Frontier Survival Outfitters', 'NQA Trade Kiosks'],
       medical: 'Emergency Aid Station',
       refuelRepair: true,
       trading: 'Frontier Commodities & Hydrogen Refueling',
@@ -165,8 +170,14 @@ function computeStationOperationalInfo(loc: LocationEntry): StationOperationalIn
   if (name.includes('levski')) {
     return {
       category: 'Independent Mining Colony (Delamar)',
-      hangars: 'Deep Subterranean Hangars & Surface Landing Pads',
-      services: ['External Pads & Internal Freight Elevators', "Teach's Ship Shop", 'Grand Barter Bazaar', 'Customs Office', 'Habitation Units'],
+      hangars: isExt ? 'External Loading Docks & Subterranean Hangars' : 'Deep Crater Borehole Hangars — Internal Cargo Elevator ONLY',
+      services: [
+        isExt ? 'External & Internal Cargo Elevators (Loading Dock + Hangars)' : 'Internal Cargo Elevator ONLY (Hangars)',
+        "Teach's Ship Shop",
+        'Grand Barter Bazaar',
+        'Customs Office',
+        'Habitation Units'
+      ],
       medical: "People's Alliance Clinic (Full Medical)",
       refuelRepair: true,
       trading: 'Raw Minerals & Admin Commodity Kiosks',
@@ -179,7 +190,7 @@ function computeStationOperationalInfo(loc: LocationEntry): StationOperationalIn
       category: 'Planetary Metropolis & Capital Spaceport',
       hangars: 'Enclosed Planetary Hangars (S1–S6 Capital Capable)',
       services: [
-        'Hangar Only (Internal Freight Elevators)',
+        'Internal Cargo Elevator ONLY (Hangars)',
         'Trade & Development Division (TDD)',
         'Authorized Ship Dealership & Showrooms',
         'Armor & Weapon Mega-Retailers',
@@ -196,18 +207,22 @@ function computeStationOperationalInfo(loc: LocationEntry): StationOperationalIn
   if (type === 'station') {
     const isLagrange = name.includes('-l');
     return {
-      category: isLagrange ? 'Lagrange Rest Stop & Cargo Deck' : 'Orbital Transfer Station & Logistics Hub',
-      hangars: 'Orbital Hangars (S1–S5) + Capital Ship Docking Collars',
+      category: isLagrange ? 'Lagrange Rest Stop & Refueling Station' : 'Orbital Transfer Station & Logistics Hub',
+      hangars: isExt
+        ? 'External Loading Docks, Hangars (S1–S5) & Docking Collars'
+        : 'Orbital Hangars (S1–S5) — Internal Cargo Elevator ONLY',
       services: [
-        'External Cargo Elevators (Instant Freight Loading)',
+        isExt ? 'External & Internal Cargo Elevators (Loading Dock + Hangars)' : 'Internal Cargo Elevator ONLY (Hangars)',
         'Full Ship Refuel, Repair & Rearm Deck',
-        'Cargo Deck & ASOP Terminals',
+        isLagrange ? 'Refinery / Galleria & ASOP Terminals' : 'Cargo Deck & ASOP Terminals',
         'Armor, Weapons & Flight Suit Retailers',
         'Food Court, Bars & EZ-Hab Living Pods'
       ],
       medical: 'MedBay Clinic (Tier 2/3 Regeneration Beds)',
       refuelRepair: true,
-      trading: 'Station Admin Commodity Terminals & Cargo Deck Kiosks',
+      trading: isExt
+        ? 'Station Admin Commodity Terminals & Cargo Deck Kiosks'
+        : 'Station Admin Commodity & Galleria Terminals',
       security: loc.system === 'Pyro' ? 'Medium-Low Outlaw Threat' : 'Medium-High Corporate / UEE Security'
     };
   }
@@ -217,7 +232,7 @@ function computeStationOperationalInfo(loc: LocationEntry): StationOperationalIn
       category: 'Planetary Surface Outpost / Mining Node',
       hangars: 'Surface Landing Pads & Ground Vehicle Bays',
       services: [
-        'Hangar Only (Internal Freight Elevators)',
+        'Internal Cargo Elevator ONLY (Surface Pad)',
         'Platinum Bay Vehicle Spawning Pads',
         'Commodity Trading Terminals',
         'Atmospheric Emergency Shelter',
@@ -235,7 +250,7 @@ function computeStationOperationalInfo(loc: LocationEntry): StationOperationalIn
       category: 'Frontier Surface Settlement & Scrapper Camp',
       hangars: 'Unmarked Landing Clearings & Open Ground Pads',
       services: [
-        'Hangar Only (Internal Elevators)',
+        'Internal Cargo Elevator ONLY (Surface Pad)',
         'No-Questions-Asked (NQA) Terminals',
         'Contraband & Scrap Trading',
         'Makeshift Ship Parts Refit',
@@ -251,25 +266,28 @@ function computeStationOperationalInfo(loc: LocationEntry): StationOperationalIn
   if (type === 'gateway') {
     return {
       category: 'Interstellar Jump Point Gateway Station',
-      hangars: 'Navigational Buoys & Deep Space Docking Spines',
+      hangars: isExt
+        ? 'External Loading Docks, Hangars & Docking Spines'
+        : 'Navigational Buoys & Internal Hangars — Internal Cargo Elevator ONLY',
       services: [
+        isExt ? 'External & Internal Cargo Elevators (Loading Dock + Hangars)' : 'Internal Cargo Elevator ONLY (Hangars)',
         'Jump Tunnel Stabilization Rings',
+        'Cargo Center & Refinery Deck',
         'Interstellar NAV-Beacon Relay',
-        'Border Customs Inspection Scanners',
-        'Deep Space Fuel Resupply Tankers'
+        'Border Customs Inspection Scanners'
       ],
       medical: 'Emergency Stabilization Bay',
       refuelRepair: true,
-      trading: 'Quantum Fuel & Waypoint Telemetry Access',
+      trading: 'Cargo Center Terminals & Quantum Fuel Resupply',
       security: loc.system === 'Pyro' ? 'Contested Gateway Zone' : 'UEE Navy Border Patrol & Maximum Security'
     };
   }
 
   return {
     category: 'Stellar Facility',
-    hangars: isExt ? 'External Orbital Pads' : 'Surface Hangars',
+    hangars: isExt ? 'External Loading Docks & Hangars' : 'Internal Hangars — Internal Cargo Elevator ONLY',
     services: [
-      isExt ? 'External Cargo Elevators' : 'Internal Freight Elevator',
+      isExt ? 'External & Internal Cargo Elevators' : 'Internal Cargo Elevator ONLY',
       'Commodity Trading Terminals',
       'Navigation Beacon'
     ],
@@ -296,7 +314,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 12.8,
     distanceAU: 0.85,
     cargoElevator: 'external',
-    description: 'Hurston Dynamics primary high-orbit orbital transfer port equipped with External Cargo Elevators and docking collars.',
+    description: 'Hurston Dynamics primary high-orbit orbital transfer port equipped with External & Internal Cargo Elevators (Loading Dock + Hangars) and docking collars.',
   },
   {
     name: 'Lorville - CBD Freight Elevator',
@@ -307,7 +325,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 12.8,
     distanceAU: 0.85,
     cargoElevator: 'internal',
-    description: 'Central Business District high-security commercial freight terminal in Lorville megacity - Hangar Only (Internal Elevator).',
+    description: 'Central Business District high-security commercial freight terminal in Lorville megacity - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Lorville - Teasa Spaceport',
@@ -318,7 +336,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 12.8,
     distanceAU: 0.85,
     cargoElevator: 'internal',
-    description: 'Main commercial interstellar hangars and freight logistics center for Lorville - Hangar Only (Internal Elevator).',
+    description: 'Main commercial interstellar hangars and freight logistics center for Lorville - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'HDMS-Edmond',
@@ -329,7 +347,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 12.8,
     distanceAU: 0.85,
     cargoElevator: 'internal',
-    description: 'Hurston Dynamics surface ore extraction and heavy mineral processing facility on Ita moon - Hangar Only (Internal Elevator).',
+    description: 'Hurston Dynamics surface ore extraction and heavy mineral processing facility on Ita moon - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'HDMS-Woodruff',
@@ -340,7 +358,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 12.8,
     distanceAU: 0.85,
     cargoElevator: 'internal',
-    description: 'Ita surface logistics hub providing heavy vehicle storage and commodity trade - Hangar Only (Internal Elevator).',
+    description: 'Ita surface logistics hub providing heavy vehicle storage and commodity trade - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'HDMS-Perlman',
@@ -351,7 +369,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 12.8,
     distanceAU: 0.85,
     cargoElevator: 'internal',
-    description: 'Magda surface deep-bore mining outpost trading raw beryl and precious minerals - Hangar Only (Internal Elevator).',
+    description: 'Magda surface deep-bore mining outpost trading raw beryl and precious minerals - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'HDMS-Hahn',
@@ -362,7 +380,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 12.8,
     distanceAU: 0.85,
     cargoElevator: 'internal',
-    description: 'Scientific and surveying outpost overlooking Magda crater valleys - Hangar Only (Internal Elevator).',
+    description: 'Scientific and surveying outpost overlooking Magda crater valleys - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'HDMS-Bezdek',
@@ -373,7 +391,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 12.8,
     distanceAU: 0.85,
     cargoElevator: 'internal',
-    description: 'High-yield laranite and titanium extraction facility on superheated Arial - Hangar Only (Internal Elevator).',
+    description: 'High-yield laranite and titanium extraction facility on superheated Arial - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'HDMS-Lathan',
@@ -384,7 +402,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 12.8,
     distanceAU: 0.85,
     cargoElevator: 'internal',
-    description: 'Arial heavy mineral strip-mining depot and hauler supply stop - Hangar Only (Internal Elevator).',
+    description: 'Arial heavy mineral strip-mining depot and hauler supply stop - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'HDMS-Anderson',
@@ -395,7 +413,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 12.8,
     distanceAU: 0.85,
     cargoElevator: 'internal',
-    description: 'Aberdeen dense atmosphere mining base extracting raw astatine and titanium - Hangar Only (Internal Elevator).',
+    description: 'Aberdeen dense atmosphere mining base extracting raw astatine and titanium - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'HDMS-Norgaard',
@@ -406,7 +424,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 12.8,
     distanceAU: 0.85,
     cargoElevator: 'internal',
-    description: 'Southern hemisphere mining installation on toxic Aberdeen - Hangar Only (Internal Elevator).',
+    description: 'Southern hemisphere mining installation on toxic Aberdeen - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'HDMS-Stanhope',
@@ -417,7 +435,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 12.8,
     distanceAU: 0.85,
     cargoElevator: 'internal',
-    description: 'Hurston planetary surface scrap and component processing yard - Hangar Only (Internal Elevator).',
+    description: 'Hurston planetary surface scrap and component processing yard - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'HDMS-Thedus',
@@ -428,7 +446,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 12.8,
     distanceAU: 0.85,
     cargoElevator: 'internal',
-    description: 'Savannah biome agricultural research and moisture farming station - Hangar Only (Internal Elevator).',
+    description: 'Savannah biome agricultural research and moisture farming station - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Reclamation & Disposal Orinth',
@@ -439,7 +457,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 12.8,
     distanceAU: 0.85,
     cargoElevator: 'internal',
-    description: 'Independent salvage and scrap reclamation yard on Hurston’s wasteland - Hangar Only (Internal Elevator).',
+    description: 'Independent salvage and scrap reclamation yard on Hurston’s wasteland - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'HUR-L1 Green Glade',
@@ -449,8 +467,8 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     faction: 'Lawful',
     distanceGm: 12.8,
     distanceAU: 0.85,
-    cargoElevator: 'external',
-    description: 'Hurston Lagrange 1 heavy ore refinery and fueling station with External Cargo Elevators.',
+    cargoElevator: 'internal',
+    description: 'Hurston Lagrange 1 heavy ore refinery and fueling station - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'HUR-L2 Faithful Dream',
@@ -460,8 +478,8 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     faction: 'Lawful',
     distanceGm: 12.8,
     distanceAU: 0.85,
-    cargoElevator: 'external',
-    description: 'Lagrange resting platform and repair facility equipped with External Cargo Elevators.',
+    cargoElevator: 'internal',
+    description: 'Lagrange resting platform and repair facility - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'HUR-L3 Thistledown',
@@ -471,8 +489,8 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     faction: 'Lawful',
     distanceGm: 12.8,
     distanceAU: 0.85,
-    cargoElevator: 'external',
-    description: 'Deep-space rest stop along the Stanton trade corridor with External Cargo Elevators.',
+    cargoElevator: 'internal',
+    description: 'Deep-space rest stop along the Stanton trade corridor - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'HUR-L4 Melodic Fields',
@@ -482,8 +500,8 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     faction: 'Lawful',
     distanceGm: 12.8,
     distanceAU: 0.85,
-    cargoElevator: 'external',
-    description: 'Asteroid perimeter logistics waypoint equipped with External Cargo Elevators.',
+    cargoElevator: 'internal',
+    description: 'Asteroid perimeter logistics waypoint - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'HUR-L5 High Horn',
@@ -493,8 +511,8 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     faction: 'Lawful',
     distanceGm: 12.8,
     distanceAU: 0.85,
-    cargoElevator: 'external',
-    description: 'Outer perimeter rest stop and trading plaza with External Cargo Elevators.',
+    cargoElevator: 'internal',
+    description: 'Outer perimeter rest stop and trading plaza - Internal Cargo Elevator ONLY.',
   },
 
   // CRUSADER (19.1 Gm / 1.28 AU)
@@ -507,7 +525,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 19.1,
     distanceAU: 1.28,
     cargoElevator: 'external',
-    description: 'Crusader Industries primary orbital gateway featuring External Cargo Elevators and super-capital docking collars.',
+    description: 'Crusader Industries primary orbital gateway featuring External & Internal Cargo Elevators (Loading Dock + Hangars) and super-capital docking collars.',
   },
   {
     name: 'Orison - Cloudview Freight Center',
@@ -518,7 +536,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 19.1,
     distanceAU: 1.28,
     cargoElevator: 'internal',
-    description: 'Floating atmospheric city commercial cargo depot and showroom - Hangar Only (Internal Elevator).',
+    description: 'Floating atmospheric city commercial cargo depot and showroom - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Orison - August Dunlow Spaceport',
@@ -529,7 +547,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 19.1,
     distanceAU: 1.28,
     cargoElevator: 'internal',
-    description: 'Cloud city main interstellar transit platform and freight reception - Hangar Only (Internal Elevator).',
+    description: 'Cloud city main interstellar transit platform and freight reception - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Grim HEX',
@@ -539,8 +557,8 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     faction: 'Independent',
     distanceGm: 19.1,
     distanceAU: 1.28,
-    cargoElevator: 'external',
-    description: 'Converted asteroid hollow station in Yela’s ring; outlaw freeport with External Cargo Elevators.',
+    cargoElevator: 'internal',
+    description: 'Converted asteroid hollow station in Yela’s ring; outlaw freeport - Internal Cargo Elevator ONLY.',
   },
   {
     name: "Brio's Breaker Yard",
@@ -551,7 +569,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 19.1,
     distanceAU: 1.28,
     cargoElevator: 'internal',
-    description: 'Infamous unregulated salvage and illicit commodity exchange on Daymar - Hangar Only (Internal Elevator).',
+    description: 'Infamous unregulated salvage and illicit commodity exchange on Daymar - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'ArcCorp Mining Area 141',
@@ -562,7 +580,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 19.1,
     distanceAU: 1.28,
     cargoElevator: 'internal',
-    description: 'Daymar canyon mining installation extracting diamonds and corundum - Hangar Only (Internal Elevator).',
+    description: 'Daymar canyon mining installation extracting diamonds and corundum - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Shubin Mining Facility SCD-1',
@@ -573,7 +591,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 19.1,
     distanceAU: 1.28,
     cargoElevator: 'internal',
-    description: 'High-capacity mineral processing station on the Daymar plains - Hangar Only (Internal Elevator).',
+    description: 'High-capacity mineral processing station on the Daymar plains - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Kudre Ore',
@@ -584,7 +602,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 19.1,
     distanceAU: 1.28,
     cargoElevator: 'internal',
-    description: 'Subterranean ore shaft outpost and commodity staging point - Hangar Only (Internal Elevator).',
+    description: 'Subterranean ore shaft outpost and commodity staging point - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Tram & Myers Mining',
@@ -595,7 +613,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 19.1,
     distanceAU: 1.28,
     cargoElevator: 'internal',
-    description: 'Major mineral processing facility on volcanic crater moon Cellin - Hangar Only (Internal Elevator).',
+    description: 'Major mineral processing facility on volcanic crater moon Cellin - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Terra Mills HydroFarm',
@@ -606,7 +624,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 19.1,
     distanceAU: 1.28,
     cargoElevator: 'internal',
-    description: 'Hydroponic agricultural domes producing processed food and sunset berries - Hangar Only (Internal Elevator).',
+    description: 'Hydroponic agricultural domes producing processed food and sunset berries - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'CRU-L1 Ambitious Dream',
@@ -616,8 +634,8 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     faction: 'Lawful',
     distanceGm: 19.1,
     distanceAU: 1.28,
-    cargoElevator: 'external',
-    description: 'Crusader Lagrange 1 major refining and cargo staging station with External Cargo Elevators.',
+    cargoElevator: 'internal',
+    description: 'Crusader Lagrange 1 major refining and cargo staging station - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'CRU-L4 Shallow Fields',
@@ -627,8 +645,8 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     faction: 'Lawful',
     distanceGm: 19.1,
     distanceAU: 1.28,
-    cargoElevator: 'external',
-    description: 'Asteroid mining station near Crusader orbit with External Cargo Elevators.',
+    cargoElevator: 'internal',
+    description: 'Asteroid mining station near Crusader orbit - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'CRU-L5 Beautiful Glen',
@@ -638,8 +656,8 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     faction: 'Lawful',
     distanceGm: 19.1,
     distanceAU: 1.28,
-    cargoElevator: 'external',
-    description: 'Lagrange refueling stop overlooking Crusader gas plumes with External Cargo Elevators.',
+    cargoElevator: 'internal',
+    description: 'Lagrange refueling stop overlooking Crusader gas plumes - Internal Cargo Elevator ONLY.',
   },
 
   // ARCCORP (26.5 Gm / 1.77 AU)
@@ -652,7 +670,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 26.5,
     distanceAU: 1.77,
     cargoElevator: 'external',
-    description: 'ArcCorp high-orbit trade customs station with External Cargo Elevators and mass transit docks.',
+    description: 'ArcCorp high-orbit trade customs station with External & Internal Cargo Elevators (Loading Dock + Hangars) and mass transit docks.',
   },
   {
     name: 'Area18 - IO-North Tower',
@@ -663,7 +681,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 26.5,
     distanceAU: 1.77,
     cargoElevator: 'internal',
-    description: 'Ecumenopolis trade tower and central freight distribution center - Hangar Only (Internal Elevator).',
+    description: 'Ecumenopolis trade tower and central freight distribution center - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Area18 - Riker Memorial Spaceport',
@@ -674,7 +692,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 26.5,
     distanceAU: 1.77,
     cargoElevator: 'internal',
-    description: 'Main commercial spaceport of ArcCorp connecting planetary hangars - Hangar Only (Internal Elevator).',
+    description: 'Main commercial spaceport of ArcCorp connecting planetary hangars - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Mining Area 045',
@@ -685,7 +703,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 26.5,
     distanceAU: 1.77,
     cargoElevator: 'internal',
-    description: 'Raw mineral quarry on iridescent moon Wala - Hangar Only (Internal Elevator).',
+    description: 'Raw mineral quarry on iridescent moon Wala - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Mining Area 048',
@@ -696,7 +714,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 26.5,
     distanceAU: 1.77,
     cargoElevator: 'internal',
-    description: 'Wala mineral extraction and logistics staging post - Hangar Only (Internal Elevator).',
+    description: 'Wala mineral extraction and logistics staging post - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Mining Area 056',
@@ -707,7 +725,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 26.5,
     distanceAU: 1.77,
     cargoElevator: 'internal',
-    description: 'Heavy beryl and copper extraction hub on Wala - Hangar Only (Internal Elevator).',
+    description: 'Heavy beryl and copper extraction hub on Wala - Internal Cargo Elevator ONLY.',
   },
   {
     name: "Samson & Son's Salvage",
@@ -718,7 +736,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 26.5,
     distanceAU: 1.77,
     cargoElevator: 'internal',
-    description: 'Wala salvage yard and components chop shop - Hangar Only (Internal Elevator).',
+    description: 'Wala salvage yard and components chop shop - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Shubin Mining Facility SAL-2',
@@ -729,7 +747,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 26.5,
     distanceAU: 1.77,
     cargoElevator: 'internal',
-    description: 'Lyria cryo-volcanic mining outpost extracting high-grade Agricium - Hangar Only (Internal Elevator).',
+    description: 'Lyria cryo-volcanic mining outpost extracting high-grade Agricium - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Shubin Mining Facility SAL-5',
@@ -740,7 +758,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 26.5,
     distanceAU: 1.77,
     cargoElevator: 'internal',
-    description: 'Lyria mineral depot and freight staging terminal - Hangar Only (Internal Elevator).',
+    description: 'Lyria mineral depot and freight staging terminal - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'ARC-L1 Wide Forest',
@@ -750,8 +768,8 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     faction: 'Lawful',
     distanceGm: 26.5,
     distanceAU: 1.77,
-    cargoElevator: 'external',
-    description: 'ArcCorp Lagrange 1 major industrial refinery with External Cargo Elevators.',
+    cargoElevator: 'internal',
+    description: 'ArcCorp Lagrange 1 major industrial refinery - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'ARC-L2 Lonely Mountain',
@@ -761,8 +779,8 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     faction: 'Lawful',
     distanceGm: 26.5,
     distanceAU: 1.77,
-    cargoElevator: 'external',
-    description: 'Deep-space asteroid waypoint and rest station with External Cargo Elevators.',
+    cargoElevator: 'internal',
+    description: 'Deep-space asteroid waypoint and rest station - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'ARC-L3 Modern Day',
@@ -772,8 +790,8 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     faction: 'Lawful',
     distanceGm: 26.5,
     distanceAU: 1.77,
-    cargoElevator: 'external',
-    description: 'Commercial service station along the ArcCorp transit corridor with External Cargo Elevators.',
+    cargoElevator: 'internal',
+    description: 'Commercial service station along the ArcCorp transit corridor - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'ARC-L4 Faint Glen',
@@ -783,8 +801,8 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     faction: 'Lawful',
     distanceGm: 26.5,
     distanceAU: 1.77,
-    cargoElevator: 'external',
-    description: 'Lagrange refueling outpost with External Cargo Elevators.',
+    cargoElevator: 'internal',
+    description: 'Lagrange refueling outpost - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'ARC-L5 Yellow Core',
@@ -794,8 +812,8 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     faction: 'Lawful',
     distanceGm: 26.5,
     distanceAU: 1.77,
-    cargoElevator: 'external',
-    description: 'Peripheral cargo logistics waypoint with External Cargo Elevators.',
+    cargoElevator: 'internal',
+    description: 'Peripheral cargo logistics waypoint - Internal Cargo Elevator ONLY.',
   },
 
   // MICROTECH (33.4 Gm / 2.23 AU)
@@ -808,7 +826,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 33.4,
     distanceAU: 2.23,
     cargoElevator: 'external',
-    description: 'microTech primary orbital logistics port equipped with External Cargo Elevators and direct planet shuttles.',
+    description: 'microTech primary orbital logistics port equipped with External & Internal Cargo Elevators (Loading Dock + Hangars) and direct planet shuttles.',
   },
   {
     name: 'New Babbage - Commons Freight Deck',
@@ -819,7 +837,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 33.4,
     distanceAU: 2.23,
     cargoElevator: 'internal',
-    description: 'The Commons subterranean high-tech cargo deck and luxury trading center - Hangar Only (Internal Elevator).',
+    description: 'The Commons subterranean high-tech cargo deck and luxury trading center - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'New Babbage - Interstellar Spaceport',
@@ -830,7 +848,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 33.4,
     distanceAU: 2.23,
     cargoElevator: 'internal',
-    description: 'New Babbage main enclosed terminal and hangar facilities - Hangar Only (Internal Elevator).',
+    description: 'New Babbage main enclosed terminal and hangar facilities - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Rayari Cantwell Research',
@@ -841,7 +859,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 33.4,
     distanceAU: 2.23,
     cargoElevator: 'internal',
-    description: 'Clio surface bio-scientific laboratory and medical sample depot - Hangar Only (Internal Elevator).',
+    description: 'Clio surface bio-scientific laboratory and medical sample depot - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Rayari McGrath Research',
@@ -852,7 +870,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 33.4,
     distanceAU: 2.23,
     cargoElevator: 'internal',
-    description: 'Cryo-botany research post in Clio snowy tundra - Hangar Only (Internal Elevator).',
+    description: 'Cryo-botany research post in Clio snowy tundra - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Rayari Anvik Research',
@@ -863,7 +881,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 33.4,
     distanceAU: 2.23,
     cargoElevator: 'internal',
-    description: 'Sub-zero surface laboratory on Calliope studying extremophile organisms - Hangar Only (Internal Elevator).',
+    description: 'Sub-zero surface laboratory on Calliope studying extremophile organisms - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Rayari Kaltag Research',
@@ -874,7 +892,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 33.4,
     distanceAU: 2.23,
     cargoElevator: 'internal',
-    description: 'Atmospheric research and cryogenic storage depot on Calliope - Hangar Only (Internal Elevator).',
+    description: 'Atmospheric research and cryogenic storage depot on Calliope - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Shubin Processing Facility SPMC-1',
@@ -885,7 +903,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 33.4,
     distanceAU: 2.23,
     cargoElevator: 'internal',
-    description: 'Heavy mineral separation and packaging plant on Calliope - Hangar Only (Internal Elevator).',
+    description: 'Heavy mineral separation and packaging plant on Calliope - Internal Cargo Elevator ONLY.',
   },
   {
     name: "Bud's Growery",
@@ -896,7 +914,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 33.4,
     distanceAU: 2.23,
     cargoElevator: 'internal',
-    description: 'Euterpe agricultural dome facility trading rare seeds and botanical harvests - Hangar Only (Internal Elevator).',
+    description: 'Euterpe agricultural dome facility trading rare seeds and botanical harvests - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Shubin Mining Facility SM0-10',
@@ -907,7 +925,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 33.4,
     distanceAU: 2.23,
     cargoElevator: 'internal',
-    description: 'microTech surface mountain range mineral extraction facility - Hangar Only (Internal Elevator).',
+    description: 'microTech surface mountain range mineral extraction facility - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Shubin Mining Facility SM0-13',
@@ -918,7 +936,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 33.4,
     distanceAU: 2.23,
     cargoElevator: 'internal',
-    description: 'Glacial valley mining depot on microTech - Hangar Only (Internal Elevator).',
+    description: 'Glacial valley mining depot on microTech - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Ghost Hollow',
@@ -929,7 +947,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 33.4,
     distanceAU: 2.23,
     cargoElevator: 'internal',
-    description: 'Derelict Reclaimer settlement nestled in microTech forest canopy - Hangar Only (Internal Elevator).',
+    description: 'Derelict Reclaimer settlement nestled in microTech forest canopy - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'MIC-L1 Shallow Frontier',
@@ -939,8 +957,8 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     faction: 'Lawful',
     distanceGm: 33.4,
     distanceAU: 2.23,
-    cargoElevator: 'external',
-    description: 'microTech Lagrange 1 refinery and cargo crossroads station with External Cargo Elevators.',
+    cargoElevator: 'internal',
+    description: 'microTech Lagrange 1 refinery and cargo crossroads station - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'MIC-L2 Long Forest',
@@ -950,8 +968,8 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     faction: 'Lawful',
     distanceGm: 33.4,
     distanceAU: 2.23,
-    cargoElevator: 'external',
-    description: 'Outer system rest stop and logistics depot equipped with External Cargo Elevators.',
+    cargoElevator: 'internal',
+    description: 'Outer system rest stop and logistics depot - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'MIC-L3 Hidden Spring',
@@ -961,8 +979,8 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     faction: 'Lawful',
     distanceGm: 33.4,
     distanceAU: 2.23,
-    cargoElevator: 'external',
-    description: 'Frontier orbital outpost with External Cargo Elevators.',
+    cargoElevator: 'internal',
+    description: 'Frontier orbital outpost - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'MIC-L4 Red Crossroads',
@@ -972,8 +990,8 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     faction: 'Lawful',
     distanceGm: 33.4,
     distanceAU: 2.23,
-    cargoElevator: 'external',
-    description: 'Asteroid waypoint and refueling platform with External Cargo Elevators.',
+    cargoElevator: 'internal',
+    description: 'Asteroid waypoint and refueling platform - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'MIC-L5 Modern Express',
@@ -983,8 +1001,8 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     faction: 'Lawful',
     distanceGm: 33.4,
     distanceAU: 2.23,
-    cargoElevator: 'external',
-    description: 'Outer edge commerce and trade stop equipped with External Cargo Elevators.',
+    cargoElevator: 'internal',
+    description: 'Outer edge commerce and trade stop - Internal Cargo Elevator ONLY.',
   },
 
   // STANTON JUMP POINT GATEWAYS
@@ -995,8 +1013,8 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     faction: 'Inter-System Authority',
     distanceGm: 30.2,
     distanceAU: 2.02,
-    cargoElevator: 'internal',
-    description: 'Stanton jump point station linking directly into the Pyro star system - Hangar Only (Internal Elevator).',
+    cargoElevator: 'external',
+    description: 'Stanton jump point station linking directly into the Pyro star system, equipped with External & Internal Cargo Elevators (Loading Dock + Hangars).',
   },
   {
     name: 'Nyx Gateway (Stanton Side)',
@@ -1005,8 +1023,8 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     faction: 'Inter-System Authority',
     distanceGm: 31.8,
     distanceAU: 2.12,
-    cargoElevator: 'internal',
-    description: 'Stanton jump point station navigating directly into the Nyx nebula system - Hangar Only (Internal Elevator).',
+    cargoElevator: 'external',
+    description: 'Stanton jump point station navigating directly into the Nyx nebula system, equipped with External & Internal Cargo Elevators (Loading Dock + Hangars).',
   },
   {
     name: 'Terra Gateway (Stanton Side)',
@@ -1015,8 +1033,8 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     faction: 'Inter-System Authority',
     distanceGm: 28.5,
     distanceAU: 1.90,
-    cargoElevator: 'internal',
-    description: 'High-security jump gate linking the Stanton commercial sector to Terra - Hangar Only (Internal Elevator).',
+    cargoElevator: 'external',
+    description: 'High-security jump gate linking the Stanton commercial sector to Terra, equipped with External & Internal Cargo Elevators (Loading Dock + Hangars).',
   },
   {
     name: 'Magnus Gateway (Stanton Side)',
@@ -1025,8 +1043,8 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     faction: 'Inter-System Authority',
     distanceGm: 24.0,
     distanceAU: 1.60,
-    cargoElevator: 'internal',
-    description: 'Industrial transport corridor connecting Stanton to Magnus system - Hangar Only (Internal Elevator).',
+    cargoElevator: 'external',
+    description: 'Industrial transport corridor connecting Stanton to Magnus system, equipped with External & Internal Cargo Elevators (Loading Dock + Hangars).',
   },
 
   // ==========================================
@@ -1044,7 +1062,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 60,
     distanceAU: 0.40,
     cargoElevator: 'internal',
-    description: 'Reinforced bunker monitoring intense solar flares and harvesting heavy slag - Hangar Only (Internal Elevator).',
+    description: 'Reinforced bunker monitoring intense solar flares and harvesting heavy slag - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Scorched Reach',
@@ -1055,7 +1073,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 60,
     distanceAU: 0.40,
     cargoElevator: 'internal',
-    description: 'Subterranean lava tube outpost extracting rare pyrolite minerals - Hangar Only (Internal Elevator).',
+    description: 'Subterranean lava tube outpost extracting rare pyrolite minerals - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Caliban Gateway (Pyro Side)',
@@ -1065,7 +1083,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 65,
     distanceAU: 0.43,
     cargoElevator: 'internal',
-    description: 'Inner system jump point corridor linking to the Caliban warzone - Hangar Only (Internal Elevator).',
+    description: 'Inner system jump point corridor linking to the Caliban warzone - Internal Cargo Elevator ONLY.',
   },
 
   // MONOX (PYRO II) (133 Gm / 0.89 AU)
@@ -1078,7 +1096,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 133,
     distanceAU: 0.89,
     cargoElevator: 'external',
-    description: 'Historic derelict orbital station converted into Pyro’s primary trade & mission hub with External Cargo Elevators.',
+    description: 'Historic derelict orbital station converted into Pyro’s primary trade & mission hub with External & Internal Cargo Elevators (Loading Dock + Hangars).',
   },
   {
     name: 'Checkmate Station',
@@ -1089,7 +1107,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 217,
     distanceAU: 1.45,
     cargoElevator: 'external',
-    description: 'Headhunters fortress station (Pyro II L4) equipped with External Cargo Elevators and heavy defenses.',
+    description: 'Headhunters fortress station (Pyro II L4) equipped with External & Internal Cargo Elevators (Loading Dock + Hangars) and heavy defenses.',
   },
   {
     name: 'Sunset Mesa',
@@ -1100,7 +1118,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 133,
     distanceAU: 0.89,
     cargoElevator: 'internal',
-    description: 'CfP agricultural and trading settlement atop the red sandstone plateau - Hangar Only (Internal Elevator).',
+    description: 'CfP agricultural and trading settlement atop the red sandstone plateau - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Arid Reach',
@@ -1111,7 +1129,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 133,
     distanceAU: 0.89,
     cargoElevator: 'internal',
-    description: 'Headhunters garrison and scrap market nestled within the canyon floor - Hangar Only (Internal Elevator).',
+    description: 'Headhunters garrison and scrap market nestled within the canyon floor - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Slowburn Depot',
@@ -1122,7 +1140,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 133,
     distanceAU: 0.89,
     cargoElevator: 'internal',
-    description: 'Underground weapon and munitions caching post - Hangar Only (Internal Elevator).',
+    description: 'Underground weapon and munitions caching post - Internal Cargo Elevator ONLY.',
   },
   {
     name: "Yang's Place",
@@ -1133,7 +1151,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 133,
     distanceAU: 0.89,
     cargoElevator: 'internal',
-    description: 'Independent homestead trading hydroponic food and mechanical parts - Hangar Only (Internal Elevator).',
+    description: 'Independent homestead trading hydroponic food and mechanical parts - Internal Cargo Elevator ONLY.',
   },
   {
     name: "Ostler's Claim",
@@ -1144,7 +1162,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 133,
     distanceAU: 0.89,
     cargoElevator: 'internal',
-    description: 'Scrap processing and illicit salvage yard - Hangar Only (Internal Elevator).',
+    description: 'Scrap processing and illicit salvage yard - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Last Ditch',
@@ -1155,7 +1173,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 133,
     distanceAU: 0.89,
     cargoElevator: 'internal',
-    description: 'Defensive compound guarding the western mineral canyons - Hangar Only (Internal Elevator).',
+    description: 'Defensive compound guarding the western mineral canyons - Internal Cargo Elevator ONLY.',
   },
   {
     name: "Jackson's Swap",
@@ -1166,7 +1184,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 133,
     distanceAU: 0.89,
     cargoElevator: 'internal',
-    description: 'Open-air barter exchange for copper, tungsten, and ration packs - Hangar Only (Internal Elevator).',
+    description: 'Open-air barter exchange for copper, tungsten, and ration packs - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Rustville',
@@ -1177,7 +1195,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 133,
     distanceAU: 0.89,
     cargoElevator: 'internal',
-    description: 'Neutral shantytown built around a crashed Hull D bulk transport - Hangar Only (Internal Elevator).',
+    description: 'Neutral shantytown built around a crashed Hull D bulk transport - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Sandstone Ridge',
@@ -1188,7 +1206,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 133,
     distanceAU: 0.89,
     cargoElevator: 'internal',
-    description: 'CfP moisture farming and ore distribution depot - Hangar Only (Internal Elevator).',
+    description: 'CfP moisture farming and ore distribution depot - Internal Cargo Elevator ONLY.',
   },
 
   // BELT ALPHA / AKIRO CLUSTER (180 Gm / 1.20 AU)
@@ -1201,7 +1219,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 180,
     distanceAU: 1.20,
     cargoElevator: 'internal',
-    description: 'Dense asteroid cluster waypoint and prospector depot (Belt Alpha) - Hangar Only (Internal Elevator).',
+    description: 'Dense asteroid cluster waypoint and prospector depot (Belt Alpha) - Internal Cargo Elevator ONLY.',
   },
 
   // BLOOM (PYRO III) (217 Gm / 1.45 AU)
@@ -1214,7 +1232,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 217,
     distanceAU: 1.45,
     cargoElevator: 'internal',
-    description: 'Modular freeport station in Bloom orbit (Pyro III L3) - Hangar Only (Internal Elevator).',
+    description: 'Modular freeport station in Bloom orbit (Pyro III L3) - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Starlight Service Station',
@@ -1225,7 +1243,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 60,
     distanceAU: 0.40,
     cargoElevator: 'internal',
-    description: 'Inner flare perimeter waypoint and refueling depot (Pyro III L1) - Hangar Only (Internal Elevator).',
+    description: 'Inner flare perimeter waypoint and refueling depot (Pyro III L1) - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'The Golden Riviera',
@@ -1236,7 +1254,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 217,
     distanceAU: 1.45,
     cargoElevator: 'internal',
-    description: 'Headhunters leisure and trade compound with extensive landing pads - Hangar Only (Internal Elevator).',
+    description: 'Headhunters leisure and trade compound with extensive landing pads - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'The Yard',
@@ -1247,7 +1265,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 217,
     distanceAU: 1.45,
     cargoElevator: 'internal',
-    description: 'Massive chop shop and ship component black market depot - Hangar Only (Internal Elevator).',
+    description: 'Massive chop shop and ship component black market depot - Internal Cargo Elevator ONLY.',
   },
   {
     name: "Narena's Rest",
@@ -1258,7 +1276,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 217,
     distanceAU: 1.45,
     cargoElevator: 'internal',
-    description: 'Peaceful trading commune with fertile greenhouse domes - Hangar Only (Internal Elevator).',
+    description: 'Peaceful trading commune with fertile greenhouse domes - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Windfall',
@@ -1269,7 +1287,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 217,
     distanceAU: 1.45,
     cargoElevator: 'internal',
-    description: 'Fortified perimeter base overseeing southern mineral veins - Hangar Only (Internal Elevator).',
+    description: 'Fortified perimeter base overseeing southern mineral veins - Internal Cargo Elevator ONLY.',
   },
   {
     name: "Carver's Ridge",
@@ -1280,7 +1298,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 217,
     distanceAU: 1.45,
     cargoElevator: 'internal',
-    description: 'High-elevation watchpost and heavy munitions depot - Hangar Only (Internal Elevator).',
+    description: 'High-elevation watchpost and heavy munitions depot - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Shadowfall',
@@ -1291,7 +1309,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 217,
     distanceAU: 1.45,
     cargoElevator: 'internal',
-    description: 'Concealed raider camp with active freight elevators - Hangar Only (Internal Elevator).',
+    description: 'Concealed raider camp with active freight elevators - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Bueno Ravine',
@@ -1302,7 +1320,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 217,
     distanceAU: 1.45,
     cargoElevator: 'internal',
-    description: 'CfP supply depot supplying clean water and agricultural goods - Hangar Only (Internal Elevator).',
+    description: 'CfP supply depot supplying clean water and agricultural goods - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Prospect Depot',
@@ -1313,7 +1331,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 217,
     distanceAU: 1.45,
     cargoElevator: 'internal',
-    description: 'Automated mineral collection warehouse - Hangar Only (Internal Elevator).',
+    description: 'Automated mineral collection warehouse - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Frigid Knot',
@@ -1324,7 +1342,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 217,
     distanceAU: 1.45,
     cargoElevator: 'internal',
-    description: 'Alpine outpost specializing in chilled bioculture storage - Hangar Only (Internal Elevator).',
+    description: 'Alpine outpost specializing in chilled bioculture storage - Internal Cargo Elevator ONLY.',
   },
   {
     name: "Shepherd's Rest",
@@ -1335,7 +1353,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 217,
     distanceAU: 1.45,
     cargoElevator: 'internal',
-    description: 'Refugee and pilot respite waypoint with medical bays - Hangar Only (Internal Elevator).',
+    description: 'Refugee and pilot respite waypoint with medical bays - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Timberline',
@@ -1346,7 +1364,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 217,
     distanceAU: 1.45,
     cargoElevator: 'internal',
-    description: 'Forest-edge lumber and construction material depot - Hangar Only (Internal Elevator).',
+    description: 'Forest-edge lumber and construction material depot - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Mount Vesper',
@@ -1357,7 +1375,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 217,
     distanceAU: 1.45,
     cargoElevator: 'internal',
-    description: 'High-altitude relay and communication tower - Hangar Only (Internal Elevator).',
+    description: 'High-altitude relay and communication tower - Internal Cargo Elevator ONLY.',
   },
 
   // PYRO IV (314 Gm / 2.10 AU)
@@ -1370,7 +1388,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 314,
     distanceAU: 2.10,
     cargoElevator: 'external',
-    description: 'Neutral high-orbit waypoint station (Pyro IV) with External Cargo Elevators.',
+    description: 'Neutral high-orbit waypoint station (Pyro IV) with External & Internal Cargo Elevators (Loading Dock + Hangars).',
   },
   {
     name: 'Fallow Field',
@@ -1381,7 +1399,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 314,
     distanceAU: 2.10,
     cargoElevator: 'internal',
-    description: 'Crater-edge salvage settlement harvesting decaying planetary crust - Hangar Only (Internal Elevator).',
+    description: 'Crater-edge salvage settlement harvesting decaying planetary crust - Internal Cargo Elevator ONLY.',
   },
   {
     name: "Dinger's Depot",
@@ -1392,7 +1410,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 314,
     distanceAU: 2.10,
     cargoElevator: 'internal',
-    description: 'Heavily protected underground bunker - Hangar Only (Internal Elevator).',
+    description: 'Heavily protected underground bunker - Internal Cargo Elevator ONLY.',
   },
   {
     name: "Chawla's Beach",
@@ -1403,7 +1421,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 314,
     distanceAU: 2.10,
     cargoElevator: 'internal',
-    description: 'Coastline silt mining and refining station - Hangar Only (Internal Elevator).',
+    description: 'Coastline silt mining and refining station - Internal Cargo Elevator ONLY.',
   },
   {
     name: "Sacren's Plot",
@@ -1414,7 +1432,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 314,
     distanceAU: 2.10,
     cargoElevator: 'internal',
-    description: 'Small homestead trading in crystal fragments - Hangar Only (Internal Elevator).',
+    description: 'Small homestead trading in crystal fragments - Internal Cargo Elevator ONLY.',
   },
   {
     name: "Goner's Deal",
@@ -1425,7 +1443,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 314,
     distanceAU: 2.10,
     cargoElevator: 'internal',
-    description: 'Smugglers’ drop-off point with concealed freight bay - Hangar Only (Internal Elevator).',
+    description: 'Smugglers’ drop-off point with concealed freight bay - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Farro Data Center IV',
@@ -1436,7 +1454,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 314,
     distanceAU: 2.10,
     cargoElevator: 'internal',
-    description: 'Sub-surface cryogenic mainframe facility - Hangar Only (Internal Elevator).',
+    description: 'Sub-surface cryogenic mainframe facility - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Jagged Crest',
@@ -1447,7 +1465,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 314,
     distanceAU: 2.10,
     cargoElevator: 'internal',
-    description: 'Rift-side surveyor station monitoring seismic shifts - Hangar Only (Internal Elevator).',
+    description: 'Rift-side surveyor station monitoring seismic shifts - Internal Cargo Elevator ONLY.',
   },
 
   // PYRO V & MOONS (524 Gm / 3.50 AU)
@@ -1460,7 +1478,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 524,
     distanceAU: 3.50,
     cargoElevator: 'external',
-    description: 'Atmospheric gas refinery and fueling platform (Pyro V L2) with External Cargo Elevators.',
+    description: 'Atmospheric gas refinery and fueling platform (Pyro V L2) with External & Internal Cargo Elevators (Loading Dock + Hangars).',
   },
   {
     name: "Rod's Fuel 'N Supplies",
@@ -1471,7 +1489,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 524,
     distanceAU: 3.50,
     cargoElevator: 'internal',
-    description: 'Lagrange refueling waypoint (Pyro V L4) - Hangar Only (Internal Elevator).',
+    description: 'Lagrange refueling waypoint (Pyro V L4) - Internal Cargo Elevator ONLY.',
   },
   {
     name: "Rat's Nest",
@@ -1482,7 +1500,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 778,
     distanceAU: 5.20,
     cargoElevator: 'internal',
-    description: 'Fortified XenoThreat pirate bastion (Pyro V L5) - Hangar Only (Internal Elevator).',
+    description: 'Fortified XenoThreat pirate bastion (Pyro V L5) - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Ashland',
@@ -1493,7 +1511,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 524,
     distanceAU: 3.50,
     cargoElevator: 'internal',
-    description: 'Volcanic ash filtration and geothermal energy hub on Ignis - Hangar Only (Internal Elevator).',
+    description: 'Volcanic ash filtration and geothermal energy hub on Ignis - Internal Cargo Elevator ONLY.',
   },
   {
     name: "Kabir's Post",
@@ -1504,7 +1522,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 524,
     distanceAU: 3.50,
     cargoElevator: 'internal',
-    description: 'Armed lookout guarding basalt quarry operations on Ignis - Hangar Only (Internal Elevator).',
+    description: 'Armed lookout guarding basalt quarry operations on Ignis - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Cinder Flat',
@@ -1515,7 +1533,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 524,
     distanceAU: 3.50,
     cargoElevator: 'internal',
-    description: 'Black-sand surface landing field for bulk ore loaders - Hangar Only (Internal Elevator).',
+    description: 'Black-sand surface landing field for bulk ore loaders - Internal Cargo Elevator ONLY.',
   },
   {
     name: "Seer's Canyon",
@@ -1526,7 +1544,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 524,
     distanceAU: 3.50,
     cargoElevator: 'internal',
-    description: 'Sheltered sulfur-harvesting commune inside Vatra’s geothermal rift - Hangar Only (Internal Elevator).',
+    description: 'Sheltered sulfur-harvesting commune inside Vatra’s geothermal rift - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Vatra Magma Basin',
@@ -1537,7 +1555,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 524,
     distanceAU: 3.50,
     cargoElevator: 'internal',
-    description: 'High-temperature industrial foundry processing pyrolite ores - Hangar Only (Internal Elevator).',
+    description: 'High-temperature industrial foundry processing pyrolite ores - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Sulfur Springs',
@@ -1548,7 +1566,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 524,
     distanceAU: 3.50,
     cargoElevator: 'internal',
-    description: 'Chemical processing station extracting high-grade industrial sulfur - Hangar Only (Internal Elevator).',
+    description: 'Chemical processing station extracting high-grade industrial sulfur - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Adir Outpost',
@@ -1559,7 +1577,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 524,
     distanceAU: 3.50,
     cargoElevator: 'internal',
-    description: 'Fortified bunker controlling the impact crater on Adir - Hangar Only (Internal Elevator).',
+    description: 'Fortified bunker controlling the impact crater on Adir - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Iron Ridge',
@@ -1570,7 +1588,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 524,
     distanceAU: 3.50,
     cargoElevator: 'internal',
-    description: 'Dense iron and titanium strip-mining compound on Adir - Hangar Only (Internal Elevator).',
+    description: 'Dense iron and titanium strip-mining compound on Adir - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Crater Depot',
@@ -1581,7 +1599,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 524,
     distanceAU: 3.50,
     cargoElevator: 'internal',
-    description: 'Vehicle repair and ground hangar station on Adir - Hangar Only (Internal Elevator).',
+    description: 'Vehicle repair and ground hangar station on Adir - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Fairo Scrap Yard',
@@ -1592,7 +1610,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 524,
     distanceAU: 3.50,
     cargoElevator: 'internal',
-    description: 'Sprawling ship dismantling yard on Fairo’s low-gravity plains - Hangar Only (Internal Elevator).',
+    description: 'Sprawling ship dismantling yard on Fairo’s low-gravity plains - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Faultline',
@@ -1603,7 +1621,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 524,
     distanceAU: 3.50,
     cargoElevator: 'internal',
-    description: 'Trench outpost guarding scrap metal transport lines on Fairo - Hangar Only (Internal Elevator).',
+    description: 'Trench outpost guarding scrap metal transport lines on Fairo - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Fuego Refinery',
@@ -1614,7 +1632,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 524,
     distanceAU: 3.50,
     cargoElevator: 'internal',
-    description: 'Geothermal refinery synthesizing rocket propellants and kerosene - Hangar Only (Internal Elevator).',
+    description: 'Geothermal refinery synthesizing rocket propellants and kerosene - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Geyser Flats',
@@ -1625,7 +1643,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 524,
     distanceAU: 3.50,
     cargoElevator: 'internal',
-    description: 'Steam turbine settlement generating regional power grids on Fuego - Hangar Only (Internal Elevator).',
+    description: 'Steam turbine settlement generating regional power grids on Fuego - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Vuur Data Hub',
@@ -1636,7 +1654,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 524,
     distanceAU: 3.50,
     cargoElevator: 'internal',
-    description: 'Sub-zero subterranean datacenter on frozen moon Vuur - Hangar Only (Internal Elevator).',
+    description: 'Sub-zero subterranean datacenter on frozen moon Vuur - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Frostpoint',
@@ -1647,7 +1665,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 524,
     distanceAU: 3.50,
     cargoElevator: 'internal',
-    description: 'Cryogenic liquid gas bottling station on Vuur - Hangar Only (Internal Elevator).',
+    description: 'Cryogenic liquid gas bottling station on Vuur - Internal Cargo Elevator ONLY.',
   },
 
   // TERMINUS (PYRO VI) (778 Gm / 5.20 AU)
@@ -1660,7 +1678,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 778,
     distanceAU: 5.20,
     cargoElevator: 'external',
-    description: 'Lagrange refueling outpost (Pyro VI L5) equipped with External Cargo Elevators.',
+    description: 'Lagrange refueling outpost (Pyro VI L5) equipped with External & Internal Cargo Elevators (Loading Dock + Hangars).',
   },
   {
     name: 'Endgame',
@@ -1671,7 +1689,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 778,
     distanceAU: 5.20,
     cargoElevator: 'internal',
-    description: 'Remote frontier station (Pyro VI L3) in the Terminus cluster - Hangar Only (Internal Elevator).',
+    description: 'Remote frontier station (Pyro VI L3) in the Terminus cluster - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Dudley & Daughters',
@@ -1682,7 +1700,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 778,
     distanceAU: 5.20,
     cargoElevator: 'internal',
-    description: 'Frontier depot and repair docks (Pyro VI L4) - Hangar Only (Internal Elevator).',
+    description: 'Frontier depot and repair docks (Pyro VI L4) - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Patch City',
@@ -1693,7 +1711,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 778,
     distanceAU: 5.20,
     cargoElevator: 'internal',
-    description: 'Modular freeport station in outer Terminus orbit - Hangar Only (Internal Elevator).',
+    description: 'Modular freeport station in outer Terminus orbit - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Dudley Outpost',
@@ -1704,7 +1722,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 778,
     distanceAU: 5.20,
     cargoElevator: 'internal',
-    description: 'Remote trading outpost perched on Terminus’s northern glaciers - Hangar Only (Internal Elevator).',
+    description: 'Remote trading outpost perched on Terminus’s northern glaciers - Internal Cargo Elevator ONLY.',
   },
   {
     name: "Scarper's Turn",
@@ -1715,7 +1733,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 778,
     distanceAU: 5.20,
     cargoElevator: 'internal',
-    description: 'Raider airfield and forward intercept base - Hangar Only (Internal Elevator).',
+    description: 'Raider airfield and forward intercept base - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Rough Landing',
@@ -1726,7 +1744,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 778,
     distanceAU: 5.20,
     cargoElevator: 'internal',
-    description: 'Rugged frontier settlement with rough landing strips - Hangar Only (Internal Elevator).',
+    description: 'Rugged frontier settlement with rough landing strips - Internal Cargo Elevator ONLY.',
   },
   {
     name: "Bullock's Reach",
@@ -1737,7 +1755,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 778,
     distanceAU: 5.20,
     cargoElevator: 'internal',
-    description: 'CfP ice-mining cooperative and water extraction station - Hangar Only (Internal Elevator).',
+    description: 'CfP ice-mining cooperative and water extraction station - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Blackrock Exchange',
@@ -1748,7 +1766,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 778,
     distanceAU: 5.20,
     cargoElevator: 'internal',
-    description: 'Ore trading terminal built directly into the basalt cliffside - Hangar Only (Internal Elevator).',
+    description: 'Ore trading terminal built directly into the basalt cliffside - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Outpost 56L',
@@ -1759,7 +1777,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 778,
     distanceAU: 5.20,
     cargoElevator: 'internal',
-    description: 'Automated weather tracking and cargo staging point - Hangar Only (Internal Elevator).',
+    description: 'Automated weather tracking and cargo staging point - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Canard View',
@@ -1770,7 +1788,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 778,
     distanceAU: 5.20,
     cargoElevator: 'internal',
-    description: 'Scenic high-altitude trading post on Terminus - Hangar Only (Internal Elevator).',
+    description: 'Scenic high-altitude trading post on Terminus - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Last Landings',
@@ -1781,7 +1799,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 778,
     distanceAU: 5.20,
     cargoElevator: 'internal',
-    description: 'Perimeter base monitoring inbound jump traffic from outer system - Hangar Only (Internal Elevator).',
+    description: 'Perimeter base monitoring inbound jump traffic from outer system - Internal Cargo Elevator ONLY.',
   },
   {
     name: "Watcher's Depot",
@@ -1792,7 +1810,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 778,
     distanceAU: 5.20,
     cargoElevator: 'internal',
-    description: 'Early-warning sensor installation and weapons cache - Hangar Only (Internal Elevator).',
+    description: 'Early-warning sensor installation and weapons cache - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Stonetree',
@@ -1803,7 +1821,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 778,
     distanceAU: 5.20,
     cargoElevator: 'internal',
-    description: 'Hardened fortified compound buried beneath granite spires - Hangar Only (Internal Elevator).',
+    description: 'Hardened fortified compound buried beneath granite spires - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Coldfront Station',
@@ -1814,7 +1832,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 778,
     distanceAU: 5.20,
     cargoElevator: 'internal',
-    description: 'Cryogenic ice drilling camp on Terminus - Hangar Only (Internal Elevator).',
+    description: 'Cryogenic ice drilling camp on Terminus - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Glacier Ridge',
@@ -1825,7 +1843,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 778,
     distanceAU: 5.20,
     cargoElevator: 'internal',
-    description: 'Long-range survey hub and fuel reserve - Hangar Only (Internal Elevator).',
+    description: 'Long-range survey hub and fuel reserve - Internal Cargo Elevator ONLY.',
   },
 
   // PYRO JUMP POINT GATEWAYS
@@ -1836,8 +1854,8 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     faction: 'Inter-System Jump Point',
     distanceGm: 418,
     distanceAU: 2.80,
-    cargoElevator: 'internal',
-    description: 'Inter-system jump point linking Stanton to Pyro (2.80 AU / 418 Gm) - Hangar Only (Internal Elevator).',
+    cargoElevator: 'external',
+    description: 'Inter-system jump point linking Stanton to Pyro (2.80 AU / 418 Gm), equipped with External & Internal Cargo Elevators (Loading Dock + Hangars).',
   },
   {
     name: 'Nyx Gateway (Pyro Side)',
@@ -1846,8 +1864,8 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     faction: 'Inter-System Jump Point',
     distanceGm: 613,
     distanceAU: 4.10,
-    cargoElevator: 'internal',
-    description: 'Inter-system jump point leading into Nyx (4.10 AU / 613 Gm) - Hangar Only (Internal Elevator).',
+    cargoElevator: 'external',
+    description: 'Inter-system jump point leading into Nyx (4.10 AU / 613 Gm), equipped with External & Internal Cargo Elevators (Loading Dock + Hangars).',
   },
   {
     name: 'Hadrian Gateway (Pyro Side)',
@@ -1857,7 +1875,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 560,
     distanceAU: 3.74,
     cargoElevator: 'internal',
-    description: 'Deep corridor jump point connecting Pyro to Hadrian - Hangar Only (Internal Elevator).',
+    description: 'Deep corridor jump point connecting Pyro to Hadrian - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Castra Gateway (Pyro Side)',
@@ -1867,7 +1885,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 710,
     distanceAU: 4.75,
     cargoElevator: 'internal',
-    description: 'Frontier militarized jump point linking into the Castra system - Hangar Only (Internal Elevator).',
+    description: 'Frontier militarized jump point linking into the Castra system - Internal Cargo Elevator ONLY.',
   },
 
   // ==========================================
@@ -1885,7 +1903,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 7.9,
     distanceAU: 0.53,
     cargoElevator: 'internal',
-    description: 'Deep space automated mining refinery platform orbiting close to Nyx I - Hangar Only (Internal Elevator).',
+    description: 'Deep space automated mining refinery platform orbiting close to Nyx I - Internal Cargo Elevator ONLY.',
   },
   {
     name: "Smuggler's Run Depot",
@@ -1896,7 +1914,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 7.9,
     distanceAU: 0.53,
     cargoElevator: 'internal',
-    description: 'Concealed asteroid crevice caching post for unregulated quantum fuel - Hangar Only (Internal Elevator).',
+    description: 'Concealed asteroid crevice caching post for unregulated quantum fuel - Internal Cargo Elevator ONLY.',
   },
 
   // DELAMAR / GLACIEM RING (15.4 Gm / 1.03 AU)
@@ -1909,7 +1927,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 15.4,
     distanceAU: 1.03,
     cargoElevator: 'external',
-    description: 'People’s Alliance asteroid mining settlement on Delamar; legendary freeport with External Cargo Elevators and hangar bays.',
+    description: 'People’s Alliance asteroid mining settlement on Delamar; legendary freeport with External & Internal Cargo Elevators (Loading Dock + Hangars).',
   },
   {
     name: 'Levski - Borehole Mining Deck',
@@ -1920,7 +1938,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 15.4,
     distanceAU: 1.03,
     cargoElevator: 'internal',
-    description: 'Deep crater borehole industrial loading docks inside Delamar - Hangar Only (Internal Elevator).',
+    description: 'Deep crater borehole industrial loading docks inside Delamar - Internal Cargo Elevator ONLY.',
   },
   {
     name: "Prospector's Claim Outpost",
@@ -1931,7 +1949,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 15.4,
     distanceAU: 1.03,
     cargoElevator: 'internal',
-    description: 'Independent asteroid surface claim extracting raw gemstone pockets - Hangar Only (Internal Elevator).',
+    description: 'Independent asteroid surface claim extracting raw gemstone pockets - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Delamar Mining Area 12',
@@ -1942,7 +1960,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 15.4,
     distanceAU: 1.03,
     cargoElevator: 'internal',
-    description: 'High-density mineral quarry operating along the crater perimeter - Hangar Only (Internal Elevator).',
+    description: 'High-density mineral quarry operating along the crater perimeter - Internal Cargo Elevator ONLY.',
   },
 
   // NYX II (22.1 Gm / 1.48 AU)
@@ -1955,7 +1973,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 22.1,
     distanceAU: 1.48,
     cargoElevator: 'internal',
-    description: 'High-orbit orbital laboratory studying dense atmospheric acid clouds - Hangar Only (Internal Elevator).',
+    description: 'High-orbit orbital laboratory studying dense atmospheric acid clouds - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Acidic Cloud Refinery Platform',
@@ -1966,7 +1984,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 22.1,
     distanceAU: 1.48,
     cargoElevator: 'internal',
-    description: 'Suspended atmospheric gas harvesting refinery above Nyx II - Hangar Only (Internal Elevator).',
+    description: 'Suspended atmospheric gas harvesting refinery above Nyx II - Internal Cargo Elevator ONLY.',
   },
 
   // NYX III (38.5 Gm / 2.57 AU)
@@ -1979,7 +1997,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 38.5,
     distanceAU: 2.57,
     cargoElevator: 'internal',
-    description: 'Automated heavy drilling rig operating in outer ice field orbit - Hangar Only (Internal Elevator).',
+    description: 'Automated heavy drilling rig operating in outer ice field orbit - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Rim Cold Research Post',
@@ -1990,7 +2008,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 38.5,
     distanceAU: 2.57,
     cargoElevator: 'internal',
-    description: 'Outer nebula astronomical observation platform - Hangar Only (Internal Elevator).',
+    description: 'Outer nebula astronomical observation platform - Internal Cargo Elevator ONLY.',
   },
 
   // NYX JUMP POINT GATEWAYS
@@ -2001,8 +2019,8 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     faction: 'Inter-System Jump Point',
     distanceGm: 29.0,
     distanceAU: 1.94,
-    cargoElevator: 'internal',
-    description: 'Inter-system jump point station linking Nyx to Pyro (1.94 AU / 29.0 Gm) - Hangar Only (Internal Elevator).',
+    cargoElevator: 'external',
+    description: 'Inter-system jump point station linking Nyx to Pyro (1.94 AU / 29.0 Gm), equipped with External & Internal Cargo Elevators (Loading Dock + Hangars).',
   },
   {
     name: 'Stanton Gateway (Nyx Side)',
@@ -2011,8 +2029,8 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     faction: 'Inter-System Jump Point',
     distanceGm: 31.8,
     distanceAU: 2.12,
-    cargoElevator: 'internal',
-    description: 'Inter-system jump point station connecting Nyx to Stanton - Hangar Only (Internal Elevator).',
+    cargoElevator: 'external',
+    description: 'Inter-system jump point station connecting Nyx to Stanton, equipped with External & Internal Cargo Elevators (Loading Dock + Hangars).',
   },
   {
     name: 'Bremen Gateway (Nyx Side)',
@@ -2022,7 +2040,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 34.5,
     distanceAU: 2.31,
     cargoElevator: 'internal',
-    description: 'Jump point corridor leading towards the Bremen agricultural hub - Hangar Only (Internal Elevator).',
+    description: 'Jump point corridor leading towards the Bremen agricultural hub - Internal Cargo Elevator ONLY.',
   },
   {
     name: 'Castra Gateway (Nyx Side)',
@@ -2032,7 +2050,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     distanceGm: 36.2,
     distanceAU: 2.42,
     cargoElevator: 'internal',
-    description: 'Outer jump gate linking Nyx with the Castra system - Hangar Only (Internal Elevator).',
+    description: 'Outer jump gate linking Nyx with the Castra system - Internal Cargo Elevator ONLY.',
   },
 ];
 

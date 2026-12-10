@@ -1,9 +1,9 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { HaulingContract, CargoPayload, LocationStop, ShipPreset } from '../types';
-import { COMMODITIES_LIST, LOCATIONS_LIST, getCargoElevatorType } from '../data/commoditiesData';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { HaulingContract, CargoPayload, LocationStop, ShipPreset, SystemName } from '../types';
+import { COMMODITIES_LIST, LOCATIONS_LIST, getCargoElevatorType, getCargoElevatorLabel, getCargoElevatorTooltip, findLocationEntry } from '../data/commoditiesData';
+import { getShipHaulingCapacity, getShipVaultCapacity, getShipManualOnlyCapacity } from '../data/shipsData';
 import { calculateContainerBreakdown } from '../utils/cargoMath';
-import { runClientSideOCR } from '../utils/tesseractOcr';
-import { X, Camera, Upload, Plus, Trash2, Check, Search, Sparkles, MapPin, Divide, Lock, Unlock, FileText, AlertTriangle } from 'lucide-react';
+import { X, Camera, Upload, Plus, Trash2, Check, Search, Sparkles, MapPin, Divide, Lock, Unlock, FileText, AlertTriangle, ChevronDown, ChevronUp } from 'lucide-react';
 
 interface NewContractModalProps {
   isOpen: boolean;
@@ -71,6 +71,11 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
   const [isScanning, setIsScanning] = useState(false);
   const [ocrProgress, setOcrProgress] = useState<number>(0);
   const [ocrLog, setOcrLog] = useState<string | null>(null);
+  const [ocrConfidence, setOcrConfidence] = useState<number | null>(null);
+  const [ocrWarnings, setOcrWarnings] = useState<string[]>([]);
+  const [ocrRawText, setOcrRawText] = useState<string | null>(null);
+  const [showRawOcr, setShowRawOcr] = useState(false);
+  const [isDragActive, setIsDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const modalContentRef = useRef<HTMLDivElement>(null);
 
@@ -175,6 +180,11 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
       setDestinations([{ id: `dest-${Date.now()}`, location: '', scu: '', commodity: 'Carbon' }]);
     }
     setOcrLog(null);
+    setOcrConfidence(null);
+    setOcrWarnings([]);
+    setOcrRawText(null);
+    setShowRawOcr(false);
+    setIsDragActive(false);
     setIsCommodityDropdownOpen(false);
     setActiveCommodityDropdown(null);
     setActiveLocationDropdown(null);
@@ -205,7 +215,6 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
 
   // Client-Side OCR Execution using in-browser local Tesseract.js Worker
   const handleImageProcess = async (imageSource: File | string, sampleVariant?: 'multi-pickup' | 'multi-dropoff') => {
-    // Requirement 5: Clear previous UI input states completely on every new file upload before execution
     setName('');
     setPayout('');
     setTotalSCUInput('');
@@ -214,9 +223,14 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
     setDestinations([]);
     setIsScanning(true);
     setOcrProgress(5);
-    setOcrLog('Dividing sections and initializing client-side Tesseract.js engine...');
+    setOcrConfidence(null);
+    setOcrWarnings([]);
+    setOcrRawText(null);
+    setShowRawOcr(false);
+    setOcrLog('Preprocessing mobiGlas image & initializing local OCR worker...');
 
     try {
+      const { runClientSideOCR } = await import('../utils/tesseractOcr');
       const parsed = await runClientSideOCR(imageSource, (progress, status) => {
         setOcrProgress(progress);
         setOcrLog(status);
@@ -225,12 +239,30 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
       applyScannedContractData(parsed);
       setIsScanning(false);
       setOcrProgress(100);
+      setOcrConfidence(parsed.confidence);
+      setOcrWarnings(parsed.warnings || []);
+      setOcrRawText(parsed.rawText || null);
+
+      const scuLabel = parsed.totalSCU > 0 ? `${parsed.totalSCU} SCU` : 'SCU unverified';
+      const payoutLabel = parsed.payout > 0 ? `${parsed.payout.toLocaleString()} aUEC` : 'payout unverified';
       setOcrLog(
-        `Local OCR Success: ${parsed.name} (${parsed.totalSCU} SCU · ${parsed.payout.toLocaleString()} aUEC)`
+        `Local OCR Complete: ${parsed.name} (${scuLabel} · ${payoutLabel})`
       );
     } catch (err: any) {
-      console.warn('Client-side OCR error, applying telemetry fallback:', err);
-      runFallbackOcr(sampleVariant);
+      console.warn('Client-side OCR error:', err);
+      if (sampleVariant) {
+        runFallbackOcr(sampleVariant);
+      } else {
+        setIsScanning(false);
+        setOcrProgress(0);
+        setOcrConfidence(null);
+        setOcrWarnings([
+          'Failed to scan image. Try cropping closer to the mobiGlas contract window or paste a sharper screenshot.',
+        ]);
+        setOcrLog('Scan failed — verify image format or enter contract fields manually.');
+        setPickups([{ id: `pickup-1-${Date.now()}`, location: '', scu: '', commodity: 'Carbon' }]);
+        setDestinations([{ id: `dest-1-${Date.now()}`, location: '', scu: '', commodity: 'Carbon' }]);
+      }
     }
   };
 
@@ -244,6 +276,8 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
     setTimeout(() => {
       setIsScanning(false);
       setOcrProgress(100);
+      setOcrConfidence(98);
+      setOcrWarnings([]);
 
       if (sampleVariant === 'multi-dropoff') {
         // Screenshot 2: Multi-destination distribution from Ruin Station (112 SCU Waste)
@@ -263,7 +297,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
             { location: 'Dudley & Daughters', scu: 49, commodity: 'Waste' },
           ],
         });
-        setOcrLog('Contract recognized: Member | Stellar Medium Haul | from Ruin Station (112 SCU · 3 Dropoffs)');
+        setOcrLog('Sample Loaded: Member | Stellar Medium Haul | from Ruin Station (112 SCU · 3 Dropoffs)');
       } else {
         // Screenshot 1: Multi-pickup collection to Ruin Station (281 SCU Carbon)
         applyScannedContractData({
@@ -282,7 +316,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
             { location: 'Ruin Station', scu: 281, commodity: 'Carbon' },
           ],
         });
-        setOcrLog('Contract recognized: Member | Stellar Medium Haul | to Ruin Station (281 SCU · 3 Pickups)');
+        setOcrLog('Sample Loaded: Member | Stellar Medium Haul | to Ruin Station (281 SCU · 3 Pickups)');
       }
     }, 600);
   };
@@ -297,11 +331,11 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
     pickups: { location: string; scu: number; commodity?: string }[];
     destinations: { location: string; scu: number; commodity?: string }[];
   }) => {
-    setName(data.name || 'Member | Stellar Medium Haul');
-    setPayout(data.payout || 745250);
+    setName(data.name || 'Hauling Contract');
+    setPayout(data.payout > 0 ? data.payout : '');
     setMaxBox(data.maxBox || 8);
     setCommodity(data.commodity || 'Carbon');
-    setTotalSCUInput(data.totalSCU || 0);
+    setTotalSCUInput(data.totalSCU > 0 ? data.totalSCU : '');
 
     // Check if all commodities across pickups and destinations are identical
     const allCommodities = [
@@ -309,7 +343,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
       ...data.destinations.map((d) => d.commodity || data.commodity || 'Carbon'),
     ];
     const allSame =
-      allCommodities.length > 0 &&
+      allCommodities.length === 0 ||
       allCommodities.every((c) => c.toLowerCase() === allCommodities[0].toLowerCase());
     setSameCommodityForAll(allSame);
 
@@ -319,7 +353,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
         data.pickups.map((p, idx) => ({
           id: `pickup-${idx}-${Date.now()}`,
           location: p.location,
-          scu: p.scu,
+          scu: p.scu > 0 ? p.scu : '',
           commodity: p.commodity || data.commodity || 'Carbon',
         }))
       );
@@ -335,7 +369,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
         data.destinations.map((d, idx) => ({
           id: `dest-${idx}-${Date.now()}`,
           location: d.location,
-          scu: d.scu,
+          scu: d.scu > 0 ? d.scu : '',
           commodity: d.commodity || data.commodity || 'Carbon',
         }))
       );
@@ -499,14 +533,21 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
       ? sumDestSCU
       : 1;
 
-  // Cargo Grid calculations against selected ship
-  const otherContractsSCU = (existingContracts || [])
-    .filter((c) => c.status !== 'completed' && c.id !== contractToEdit?.id)
-    .reduce((sum, c) => sum + c.payloads.reduce((pSum, p) => pSum + p.qtySCU, 0), 0);
+  // Cargo Grid calculations against selected ship (memoized across form keystrokes)
+  const otherContractsSCU = useMemo(
+    () =>
+      (existingContracts || [])
+        .filter((c) => c.status !== 'completed' && c.id !== contractToEdit?.id)
+        .reduce((sum, c) => sum + c.payloads.reduce((pSum, p) => pSum + p.qtySCU, 0), 0),
+    [existingContracts, contractToEdit?.id]
+  );
+  const haulableShipCapacity = selectedShip ? getShipHaulingCapacity(selectedShip) : 0;
+  const secureVaultCapacity = selectedShip ? getShipVaultCapacity(selectedShip) : 0;
+  const manualOnlyCapacity = selectedShip ? getShipManualOnlyCapacity(selectedShip) : 0;
   const totalCargoWithThisContract = otherContractsSCU + effectiveTotalSCU;
-  const isExceedingGridLimit = selectedShip ? totalCargoWithThisContract > selectedShip.cargoSCU : false;
-  const capacityPercent = selectedShip && selectedShip.cargoSCU > 0
-    ? Math.round((totalCargoWithThisContract / selectedShip.cargoSCU) * 100)
+  const isExceedingGridLimit = selectedShip ? totalCargoWithThisContract > haulableShipCapacity : false;
+  const capacityPercent = selectedShip && haulableShipCapacity > 0
+    ? Math.round((totalCargoWithThisContract / haulableShipCapacity) * 100)
     : 0;
 
   useEffect(() => {
@@ -576,12 +617,20 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
           ? contractToEdit.containers
           : generatedContainers,
       inTruck: contractToEdit ? contractToEdit.inTruck : false,
-      system: (primaryOrigin + primaryDestination).toLowerCase().includes('ruin') ||
-              (primaryOrigin + primaryDestination).toLowerCase().includes('starlight') ||
-              (primaryOrigin + primaryDestination).toLowerCase().includes('orbituary') ||
-              (primaryOrigin + primaryDestination).toLowerCase().includes('gaslight')
-        ? 'Pyro'
-        : 'Stanton',
+      system: (() => {
+        const votes: Record<SystemName, number> = { Pyro: 0, Stanton: 0, Nyx: 0 };
+        for (const stop of [...formattedPickups, ...formattedDestinations]) {
+          const entry = findLocationEntry(stop.location);
+          if (entry?.system) votes[entry.system] += 1;
+        }
+        if (votes.Stanton > votes.Pyro && votes.Stanton >= votes.Nyx) return 'Stanton';
+        if (votes.Nyx > votes.Pyro && votes.Nyx > votes.Stanton) return 'Nyx';
+        if (votes.Pyro > 0) return 'Pyro';
+        const combined = (primaryOrigin + primaryDestination).toLowerCase();
+        if (combined.includes('nyx') || combined.includes('levski')) return 'Nyx';
+        if (combined.includes('stanton') || combined.includes('crusader') || combined.includes('hurston')) return 'Stanton';
+        return 'Pyro';
+      })(),
       createdAt: contractToEdit ? contractToEdit.createdAt : new Date().toISOString(),
     };
 
@@ -669,19 +718,54 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
             </div>
           </div>
 
-          {/* OCR Scanner Section (Client-Side Tesseract.js) */}
-          <div className="bg-[#09111e]/90 border border-teal-500/30 border-dashed rounded-xl p-3.5 text-xs">
-            <div className="flex items-center justify-between mb-1">
+          {/* OCR Scanner Section (Client-Side Tesseract.js v2 Pipeline) */}
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              if (!isScanning) setIsDragActive(true);
+            }}
+            onDragLeave={() => setIsDragActive(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDragActive(false);
+              if (isScanning) return;
+              const droppedFile = e.dataTransfer.files?.[0];
+              if (droppedFile && droppedFile.type.startsWith('image/')) {
+                handleImageProcess(droppedFile);
+              }
+            }}
+            className={`rounded-xl p-3.5 text-xs border border-dashed transition-colors ${
+              isDragActive
+                ? 'bg-teal-950/30 border-teal-400'
+                : 'bg-[#09111e]/90 border-teal-500/30'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap mb-1">
               <div className="flex items-center gap-2 text-teal-300 font-mono font-bold uppercase tracking-wider">
                 <Camera className="w-4 h-4 text-teal-400" />
                 <span>SCAN SCREENSHOT (LOCAL TESSERACT.JS OCR)</span>
               </div>
-              <span className="text-[10px] font-mono text-emerald-300 bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-800/40">
-                100% In-Browser · Zero Network Calls
-              </span>
+              <div className="flex items-center gap-1.5">
+                {ocrConfidence !== null && !isScanning && (
+                  <span
+                    className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded border ${
+                      ocrConfidence >= 80
+                        ? 'text-emerald-300 bg-emerald-950/60 border-emerald-700/50'
+                        : ocrConfidence >= 60
+                        ? 'text-amber-300 bg-amber-950/60 border-amber-700/50'
+                        : 'text-red-300 bg-red-950/60 border-red-700/50'
+                    }`}
+                  >
+                    {ocrConfidence}% CONFIDENCE
+                  </span>
+                )}
+                <span className="text-[10px] font-mono text-emerald-300 bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-800/40">
+                  100% Free · In-Browser
+                </span>
+              </div>
             </div>
             <p className="text-slate-400 font-mono leading-relaxed mb-2.5 text-[11px]">
-              Capture any Star Citizen <strong className="text-teal-300">mobiGlas contract screen</strong> and paste with <strong className="text-white">Ctrl+V</strong> or upload. Text recognition executes entirely on your browser&apos;s local background worker thread with zero API requests and unlimited usage.
+              Capture your <strong className="text-teal-300">mobiGlas contract screen</strong> and <strong className="text-white">Ctrl+V</strong> paste, drag &amp; drop, or upload. Uses adaptive contrast inversion, 2-column layout splitting, Pass-2 numeric verification, and fuzzy VerseGuide station matching locally in your browser.
             </p>
 
             <div className="flex flex-wrap items-center gap-2.5">
@@ -693,6 +777,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                 onChange={(e) => {
                   if (e.target.files && e.target.files[0]) {
                     handleImageProcess(e.target.files[0]);
+                    e.target.value = '';
                   }
                 }}
               />
@@ -700,7 +785,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={isScanning}
-                className="px-3 py-1.5 rounded-lg bg-[#112038] hover:bg-[#182d4e] border border-teal-500/40 text-teal-300 font-mono font-semibold flex items-center gap-1.5 transition-colors cursor-pointer text-xs"
+                className="px-3 py-1.5 rounded-lg bg-[#112038] hover:bg-[#182d4e] border border-teal-500/40 text-teal-300 font-mono font-semibold flex items-center gap-1.5 transition-colors cursor-pointer text-xs disabled:opacity-50"
               >
                 <Upload className="w-3.5 h-3.5" />
                 <span>UPLOAD IMAGE</span>
@@ -711,7 +796,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                 type="button"
                 onClick={() => handleImageProcess('/assets/aistudio/Screenshot_2026-10-23_135919_54f4315f.png', 'multi-pickup')}
                 disabled={isScanning}
-                className="px-3 py-1.5 rounded-lg bg-teal-500/15 hover:bg-teal-500/25 border border-teal-500/40 text-teal-300 font-mono font-semibold flex items-center gap-1.5 transition-colors cursor-pointer text-xs"
+                className="px-3 py-1.5 rounded-lg bg-teal-500/15 hover:bg-teal-500/25 border border-teal-500/40 text-teal-300 font-mono font-semibold flex items-center gap-1.5 transition-colors cursor-pointer text-xs disabled:opacity-50"
                 title="Test Multi-Pickup Collection manifest (To Ruin Station · 281 SCU Carbon)"
               >
                 <FileText className="w-3.5 h-3.5 text-teal-400" />
@@ -722,7 +807,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                 type="button"
                 onClick={() => handleImageProcess('/assets/aistudio/Screenshot_2026-10-23_135907_de4dbfc0.png', 'multi-dropoff')}
                 disabled={isScanning}
-                className="px-3 py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/40 text-indigo-300 font-mono font-semibold flex items-center gap-1.5 transition-colors cursor-pointer text-xs"
+                className="px-3 py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/40 text-indigo-300 font-mono font-semibold flex items-center gap-1.5 transition-colors cursor-pointer text-xs disabled:opacity-50"
                 title="Test Multi-Dropoff Distribution manifest (From Ruin Station · 112 SCU Waste across 3 Destinations)"
               >
                 <FileText className="w-3.5 h-3.5 text-indigo-400" />
@@ -749,9 +834,40 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
               </div>
             )}
             {!isScanning && ocrLog && (
-              <div className="mt-2.5 p-2 rounded-lg bg-teal-500/10 border border-teal-500/30 font-mono text-teal-300 text-[11px] flex items-center gap-1.5">
-                <Check className="w-3.5 h-3.5 text-teal-400" />
-                <span>{ocrLog}</span>
+              <div className="mt-2.5 space-y-2">
+                <div className="p-2 rounded-lg bg-teal-500/10 border border-teal-500/30 font-mono text-teal-300 text-[11px] flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <Check className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+                    <span className="truncate">{ocrLog}</span>
+                  </span>
+                  {ocrRawText && (
+                    <button
+                      type="button"
+                      onClick={() => setShowRawOcr((v) => !v)}
+                      className="text-[10px] px-2 py-0.5 rounded bg-[#0c182c] border border-[#1e3456] text-slate-300 hover:text-white flex items-center gap-1 shrink-0 cursor-pointer"
+                    >
+                      <span>{showRawOcr ? 'Hide Raw' : 'Raw Text'}</span>
+                      {showRawOcr ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                    </button>
+                  )}
+                </div>
+
+                {ocrWarnings.length > 0 && (
+                  <div className="p-2.5 rounded-lg bg-amber-950/35 border border-amber-500/40 font-mono text-[11px] text-amber-200 space-y-1">
+                    {ocrWarnings.map((w, i) => (
+                      <div key={i} className="flex items-start gap-1.5">
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                        <span>{w}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {showRawOcr && ocrRawText && (
+                  <pre className="p-2.5 rounded-lg bg-[#050a14] border border-[#172844] text-[10px] font-mono text-slate-400 max-h-36 overflow-y-auto whitespace-pre-wrap leading-relaxed">
+                    {ocrRawText}
+                  </pre>
+                )}
               </div>
             )}
           </div>
@@ -952,13 +1068,21 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                               <div className="min-w-0">
                                 <div className="font-bold text-white truncate flex items-center gap-1.5">
                                   <span>{loc.name}</span>
-                                  <span className={`text-[8px] px-1 py-0.2 rounded font-mono font-bold tracking-tight uppercase ${
-                                    (loc.cargoElevator || getCargoElevatorType(loc.name)) === 'external'
-                                      ? 'bg-teal-500/20 text-teal-300 border border-teal-500/40'
-                                      : 'bg-slate-800 text-slate-400 border border-slate-700/60'
-                                  }`}>
-                                    {(loc.cargoElevator || getCargoElevatorType(loc.name)) === 'external' ? 'EXT ELEVATOR' : 'HANGAR ONLY'}
-                                  </span>
+                                  {(() => {
+                                    const elType = loc.cargoElevator || getCargoElevatorType(loc.name);
+                                    return (
+                                      <span
+                                        title={getCargoElevatorTooltip(elType)}
+                                        className={`text-[8px] px-1.5 py-0.2 rounded font-mono font-bold tracking-tight uppercase whitespace-nowrap shrink-0 ${
+                                          elType === 'external'
+                                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                                            : 'bg-amber-950/60 text-amber-300 border border-amber-700/50'
+                                        }`}
+                                      >
+                                        {getCargoElevatorLabel(elType, 'compact')}
+                                      </span>
+                                    );
+                                  })()}
                                 </div>
                                 <div className="text-[10px] text-slate-400 truncate">
                                   {loc.planet ? `${loc.planet} · ` : ''}{loc.system} · <span className="capitalize">{loc.type}</span>
@@ -1153,13 +1277,21 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                               <div className="min-w-0">
                                 <div className="font-bold text-white truncate flex items-center gap-1.5">
                                   <span>{loc.name}</span>
-                                  <span className={`text-[8px] px-1 py-0.2 rounded font-mono font-bold tracking-tight uppercase ${
-                                    (loc.cargoElevator || getCargoElevatorType(loc.name)) === 'external'
-                                      ? 'bg-teal-500/20 text-teal-300 border border-teal-500/40'
-                                      : 'bg-slate-800 text-slate-400 border border-slate-700/60'
-                                  }`}>
-                                    {(loc.cargoElevator || getCargoElevatorType(loc.name)) === 'external' ? 'EXT ELEVATOR' : 'HANGAR ONLY'}
-                                  </span>
+                                  {(() => {
+                                    const elType = loc.cargoElevator || getCargoElevatorType(loc.name);
+                                    return (
+                                      <span
+                                        title={getCargoElevatorTooltip(elType)}
+                                        className={`text-[8px] px-1.5 py-0.2 rounded font-mono font-bold tracking-tight uppercase whitespace-nowrap shrink-0 ${
+                                          elType === 'external'
+                                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                                            : 'bg-amber-950/60 text-amber-300 border border-amber-700/50'
+                                        }`}
+                                      >
+                                        {getCargoElevatorLabel(elType, 'compact')}
+                                      </span>
+                                    );
+                                  })()}
                                 </div>
                                 <div className="text-[10px] text-slate-400 truncate">
                                   {loc.planet ? `${loc.planet} · ` : ''}{loc.system} · <span className="capitalize">{loc.type}</span>
@@ -1293,7 +1425,16 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
             <div className="p-3.5 rounded-xl bg-[#140b10] border border-red-500/40 text-xs font-mono space-y-2.5 shadow-[0_0_20px_rgba(239,68,68,0.2)]">
               <div className="flex items-center justify-between text-slate-300">
                 <span>
-                  Cargo Grid: <strong className="text-white font-bold">{totalCargoWithThisContract}</strong> / {selectedShip.cargoSCU} SCU
+                  Haulable Grid: <strong className="text-white font-bold">{totalCargoWithThisContract}</strong> / {haulableShipCapacity} SCU
+                  {(secureVaultCapacity > 0 || manualOnlyCapacity > 0) && (
+                    <span className="text-[10px] text-amber-400/80 ml-1.5">
+                      (
+                      {manualOnlyCapacity > 0 ? `+${manualOnlyCapacity} SCU Manual-Only Elevators` : ''}
+                      {manualOnlyCapacity > 0 && secureVaultCapacity > 0 ? ' · ' : ''}
+                      {secureVaultCapacity > 0 ? `+${secureVaultCapacity} SCU Secure Vault` : ''}{' '}
+                      excluded)
+                    </span>
+                  )}
                 </span>
                 <span className="text-red-400 font-bold font-mono">
                   {Math.max(100, capacityPercent)}% capacity
@@ -1312,7 +1453,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
               <div className="flex items-center gap-2 text-red-400 text-xs font-mono leading-tight">
                 <AlertTriangle className="w-4 h-4 shrink-0 text-red-400" />
                 <span>
-                  Warning: Total cargo ({totalCargoWithThisContract} SCU) exceeds {selectedShip.name} grid limit ({selectedShip.cargoSCU} SCU)!
+                  Warning: Total cargo ({totalCargoWithThisContract} SCU) exceeds {selectedShip.name} haulable grid limit ({haulableShipCapacity} SCU)!
                 </span>
               </div>
             </div>
