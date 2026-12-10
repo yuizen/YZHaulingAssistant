@@ -23,6 +23,9 @@ import {
   ChevronUp,
   Clock,
   Layers,
+  Download,
+  Upload,
+  CheckCircle2,
 } from 'lucide-react';
 
 // Static telemetry precomputed once at module load
@@ -65,6 +68,8 @@ interface HaulingViewProps {
   onPlotOnNavMap?: (contract?: HaulingContract) => void;
   onPlotAllOnNavMap?: () => void;
   onCompleteContracts?: (contractIds: string[]) => void;
+  onExportBackup?: () => void;
+  onImportBackup?: (rawJson: string) => { ok: boolean; count?: number; error?: string };
   selectedShip?: ShipPreset;
   communityCount: number;
 }
@@ -86,6 +91,8 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
   onPlotOnNavMap,
   onPlotAllOnNavMap,
   onCompleteContracts,
+  onExportBackup,
+  onImportBackup,
   selectedShip,
 }) => {
   const [subTab, setSubTab] = useState<'contracts' | 'locations' | 'calculator' | 'history'>('contracts');
@@ -96,6 +103,8 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
   const [locDisplayMode, setLocDisplayMode] = useState<'list' | 'cards'>('list');
   const [expandedLoc, setExpandedLoc] = useState<string | null>(null);
   const [isConfirmClearAllOpen, setIsConfirmClearAllOpen] = useState(false);
+  const [backupNotice, setBackupNotice] = useState<{ ok: boolean; message: string } | null>(null);
+  const backupInputRef = React.useRef<HTMLInputElement>(null);
 
   // Calculator subtab state
   const [calcSCU, setCalcSCU] = useState<number>(281);
@@ -380,6 +389,59 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
             <span>Ship ({truckCount})</span>
           </button>
 
+          {/* Export / Import JSON Backup */}
+          {(onExportBackup || onImportBackup) && (
+            <div className="flex items-center gap-1.5">
+              {onExportBackup && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onExportBackup();
+                    setBackupNotice({ ok: true, message: 'Exported JSON backup of contracts & custom ships.' });
+                  }}
+                  title="Export JSON backup (contracts & custom ships)"
+                  className="p-2 rounded-xl bg-[#0a1220] hover:bg-[#121f33] text-slate-300 hover:text-teal-300 border border-[#1a2b42] transition-colors cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                </button>
+              )}
+              {onImportBackup && (
+                <>
+                  <input
+                    ref={backupInputRef}
+                    type="file"
+                    accept=".json,application/json"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      const reader = new FileReader();
+                      reader.onload = () => {
+                        const result = onImportBackup(String(reader.result || ''));
+                        setBackupNotice({
+                          ok: result.ok,
+                          message: result.ok
+                            ? `Restored ${result.count ?? 0} contract(s) from backup.`
+                            : result.error || 'Import failed.',
+                        });
+                      };
+                      reader.readAsText(file);
+                      e.target.value = '';
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => backupInputRef.current?.click()}
+                    title="Import JSON backup"
+                    className="p-2 rounded-xl bg-[#0a1220] hover:bg-[#121f33] text-slate-300 hover:text-teal-300 border border-[#1a2b42] transition-colors cursor-pointer"
+                  >
+                    <Upload className="w-4 h-4" />
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+
           {/* Reset / Clear All Contracts */}
           {onClearAllContracts && activeContracts.length > 0 && (
             <button
@@ -392,6 +454,32 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
           )}
         </div>
       </div>
+
+      {backupNotice && (
+        <div
+          className={`px-3.5 py-2 rounded-xl border font-mono text-xs flex items-center justify-between gap-3 ${
+            backupNotice.ok
+              ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-300'
+              : 'bg-red-950/40 border-red-500/40 text-red-300'
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            {backupNotice.ok ? (
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span>{backupNotice.message}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setBackupNotice(null)}
+            className="text-[10px] uppercase tracking-wider opacity-75 hover:opacity-100 cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Main Subtab Views */}
       {subTab === 'contracts' && (

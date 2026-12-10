@@ -17,12 +17,39 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: 'v1.9.19',
+    date: 'Release 1.9.19',
+    title: 'Tesseract OCR Accuracy Upgrade, Bundle Optimization & JSON Backup',
+    summary:
+      'Upgraded the local Tesseract OCR pipeline for ultrawide monitors and multi-stop SCU extraction, stripped ~23 MB of unused assets and dead dependencies, split entry chunks with Cloudflare cache headers, and added JSON backup export/import.',
+    isLatest: true,
+    entries: [
+      {
+        category: 'improvement',
+        title: 'Higher-Accuracy Multi-Pass OCR Pipeline',
+        description:
+          'Added ultrawide aspect center-cropping, disabled English dictionary bias on Star Citizen proper nouns, lifted the 4-line refinement cap with 4x numeric word-ROI SCU extraction, added a clean grayscale column fallback on dim HUDs, and fixed the 700-subtraction heuristic on legitimate 700+ SCU contracts.',
+      },
+      {
+        category: 'performance',
+        title: '23 MB Asset Cleanup, Dead Dependency Removal & Bundle Splitting',
+        description:
+          'Removed unused screenshots/videos, unused root traineddata, duplicate icons, and unused Three.js/Motion packages; converted demo OCR samples to WebP; isolated APP_VERSION from changelogsData; and added Vite vendor chunks plus Cloudflare _headers caching.',
+      },
+      {
+        category: 'feature',
+        title: 'JSON Backup Export & Import',
+        description:
+          'Added one-click JSON backup export and restore in Hauling View covering contracts, custom ships, and cargo placements.',
+      },
+    ],
+  },
+  {
     version: 'v1.9.18',
     date: 'Release 1.9.18',
     title: 'Cloudflare Workers Builds Ready Configuration',
     summary:
       'Added Wrangler static-asset hosting configuration and Node 22 runtime pinning so default Cloudflare Git deployments build with npm run build and publish dist seamlessly via npx wrangler deploy.',
-    isLatest: true,
     entries: [
       {
         category: 'feature',
@@ -667,4 +694,4 @@ export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   },
 ];
 
-export const APP_VERSION = CHANGELOG_RELEASES[0]?.version ?? 'v1.0.0';
+export { APP_VERSION } from './appVersion';

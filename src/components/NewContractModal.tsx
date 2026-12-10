@@ -794,7 +794,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
               {/* Instant Test Buttons for both Star Citizen manifest variants */}
               <button
                 type="button"
-                onClick={() => handleImageProcess('/assets/aistudio/Screenshot_2026-10-23_135919_54f4315f.png', 'multi-pickup')}
+                onClick={() => handleImageProcess('./samples/multi-pickup.webp', 'multi-pickup')}
                 disabled={isScanning}
                 className="px-3 py-1.5 rounded-lg bg-teal-500/15 hover:bg-teal-500/25 border border-teal-500/40 text-teal-300 font-mono font-semibold flex items-center gap-1.5 transition-colors cursor-pointer text-xs disabled:opacity-50"
                 title="Test Multi-Pickup Collection manifest (To Ruin Station · 281 SCU Carbon)"
@@ -805,7 +805,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
 
               <button
                 type="button"
-                onClick={() => handleImageProcess('/assets/aistudio/Screenshot_2026-10-23_135907_de4dbfc0.png', 'multi-dropoff')}
+                onClick={() => handleImageProcess('./samples/multi-dropoff.webp', 'multi-dropoff')}
                 disabled={isScanning}
                 className="px-3 py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/40 text-indigo-300 font-mono font-semibold flex items-center gap-1.5 transition-colors cursor-pointer text-xs disabled:opacity-50"
                 title="Test Multi-Dropoff Distribution manifest (From Ruin Station · 112 SCU Waste across 3 Destinations)"

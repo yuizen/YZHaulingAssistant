@@ -17,10 +17,16 @@ export interface ParsedContractOCR {
   matchedLocationsCount: number;
 }
 
+interface OcrWordBox {
+  text: string;
+  bbox: { x0: number; y0: number; x1: number; y1: number };
+}
+
 interface OcrLineBox {
   text: string;
   confidence: number;
   bbox: { x0: number; y0: number; x1: number; y1: number };
+  words?: OcrWordBox[];
 }
 
 interface PreprocessedCanvasResult {
@@ -66,19 +72,28 @@ async function getBackgroundWorker(
   workerInitializingPromise = (async () => {
     onProgress?.(10, 'Initializing local Tesseract LSTM engine...');
 
-    const worker = await createWorker('eng', OEM.LSTM_ONLY, {
-      logger: (m) => {
-        if (m.status === 'recognizing text') {
-          const pct = Math.round((m.progress || 0) * 55) + 25;
-          onProgress?.(
-            pct,
-            `Recognizing mobiGlas text (${Math.round((m.progress || 0) * 100)}%)...`
-          );
-        } else if (m.status) {
-          onProgress?.(18, `${m.status}...`);
-        }
+    const worker = await createWorker(
+      'eng',
+      OEM.LSTM_ONLY,
+      {
+        logger: (m) => {
+          if (m.status === 'recognizing text') {
+            const pct = Math.round((m.progress || 0) * 55) + 25;
+            onProgress?.(
+              pct,
+              `Recognizing mobiGlas text (${Math.round((m.progress || 0) * 100)}%)...`
+            );
+          } else if (m.status) {
+            onProgress?.(18, `${m.status}...`);
+          }
+        },
       },
-    });
+      {
+        // Disable English dictionary bias so Star Citizen proper nouns ("Orbituary", "Baijini", etc.) and digits aren't autocorrected
+        load_system_dawg: '0',
+        load_freq_dawg: '0',
+      }
+    );
 
     cachedWorker = worker;
     workerInitializingPromise = null;
@@ -115,20 +130,28 @@ export async function preprocessImageForSpeed(
 
     img.onload = () => {
       try {
-        const srcW = img.naturalWidth || img.width;
-        const srcH = img.naturalHeight || img.height;
+        const rawW = img.naturalWidth || img.width;
+        const rawH = img.naturalHeight || img.height;
 
-        let targetWidth = srcW;
-        let targetHeight = srcH;
+        // Ultrawide (21:9 / 32:9) Star Citizen screenshots center the mobiGlas contract window;
+        // crop dead outer cockpit margins before scaling so glyphs stay sharp above 24px height.
+        const aspect = rawH > 0 ? rawW / rawH : 1.77;
+        const isUltrawide = aspect >= 2.05 && rawW >= 2400;
+        const cropX = isUltrawide ? Math.round(rawW * 0.14) : 0;
+        const cropW = isUltrawide ? Math.round(rawW * 0.72) : rawW;
+        const cropH = rawH;
 
-        if (srcW > 2400) {
-          const ratio = 2400 / srcW;
-          targetWidth = 2400;
-          targetHeight = Math.round(srcH * ratio);
-        } else if (srcW > 0 && srcW < 1600) {
-          const scale = Math.min(2.2, 2000 / srcW);
-          targetWidth = Math.round(srcW * scale);
-          targetHeight = Math.round(srcH * scale);
+        let targetWidth = cropW;
+        let targetHeight = cropH;
+
+        if (cropW > 2600) {
+          const ratio = 2600 / cropW;
+          targetWidth = 2600;
+          targetHeight = Math.round(cropH * ratio);
+        } else if (cropW > 0 && cropW < 1600) {
+          const scale = Math.min(2.2, 2000 / cropW);
+          targetWidth = Math.round(cropW * scale);
+          targetHeight = Math.round(cropH * scale);
         }
 
         const sourceCanvas = document.createElement('canvas');
@@ -154,7 +177,7 @@ export async function preprocessImageForSpeed(
 
         sourceCtx.imageSmoothingEnabled = true;
         sourceCtx.imageSmoothingQuality = 'high';
-        sourceCtx.drawImage(img, 0, 0, targetWidth, targetHeight);
+        sourceCtx.drawImage(img, cropX, 0, cropW, cropH, 0, 0, targetWidth, targetHeight);
 
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
@@ -282,10 +305,14 @@ function extractLinesFromBlocks(blocks: Block[] | null | undefined): OcrLineBox[
       for (const line of para.lines || []) {
         const text = (line.text || '').trim();
         if (text) {
+          const words: OcrWordBox[] = (line.words || [])
+            .filter((w) => (w.text || '').trim().length > 0 && w.bbox)
+            .map((w) => ({ text: w.text.trim(), bbox: w.bbox }));
           lines.push({
             text,
             confidence: typeof line.confidence === 'number' ? line.confidence : 0,
             bbox: line.bbox,
+            words,
           });
         }
       }
@@ -723,7 +750,8 @@ async function extractRewardFromHeaderROI(
 
 /**
  * Pass 2: Re-scan objective/SCU line crops from unbloated sourceCanvas at 3x scale
- * using clean grayscale stretch + SINGLE_LINE to eliminate 0/49 -> 749 and 6/8 mangles.
+ * using clean grayscale stretch + SINGLE_LINE, plus a strict 4x numeric-only sub-crop
+ * for each SCU quantity token to eliminate 0/49 -> 749 and 6/8 mangles across all stops.
  */
 async function refineNumericLines(
   worker: Worker,
@@ -736,26 +764,21 @@ async function refineNumericLines(
   const targetIndices: number[] = [];
   lines.forEach((line, idx) => {
     const isObjectiveCandidate =
-      /(?:deliver|collect|scu|5cu)/i.test(line.text) &&
-      (line.confidence < 92 || /7[0-9]{2}|5CU|[OolI]{2,}/.test(line.text));
-    if (isObjectiveCandidate && targetIndices.length < 4) {
+      (/(?:deliver|collect|scu|5cu)/i.test(line.text) ||
+        /\b[0-9OolI]+\s*[\/\\|]\s*[0-9OolI]+\b/.test(line.text)) &&
+      (line.confidence < 94 || /7[0-9]{2}|5CU|[OolI]{2,}|48/.test(line.text));
+    if (isObjectiveCandidate && targetIndices.length < 16) {
       targetIndices.push(idx);
     }
   });
 
   if (targetIndices.length === 0) return lines;
 
-  onProgress?.(82, `Refining ${targetIndices.length} numeric objective line(s) at 3x resolution...`);
+  onProgress?.(82, `Refining ${targetIndices.length} numeric objective line(s) at 3x–4x resolution...`);
 
   const updatedLines = [...lines];
 
   try {
-    await worker.setParameters({
-      tessedit_pageseg_mode: PSM.SINGLE_LINE,
-      tessedit_char_whitelist:
-        '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz/|.,&-:\' ',
-    });
-
     for (const idx of targetIndices) {
       const target = updatedLines[idx];
       const padX = 14;
@@ -765,34 +788,151 @@ async function refineNumericLines(
       const sw = Math.min(sourceCanvas.width - sx, Math.ceil(target.bbox.x1 - target.bbox.x0 + padX * 2));
       const sh = Math.min(sourceCanvas.height - sy, Math.ceil(target.bbox.y1 - target.bbox.y0 + padY * 2));
 
+      await worker.setParameters({
+        tessedit_pageseg_mode: PSM.SINGLE_LINE,
+        user_defined_dpi: '300',
+        tessedit_char_whitelist:
+          '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz/|.,&-:\' ',
+      });
+
       const cropCanvas = renderCleanGrayCrop(sourceCanvas, sx, sy, sw, sh, 3, false);
-      if (!cropCanvas) continue;
+      let nextText = target.text;
+      let nextConf = target.confidence;
 
-      const res = await worker.recognize(cropCanvas);
-      const refinedText = (res.data.text || '').trim().replace(/\n+/g, ' ');
-      const refinedConf = typeof res.data.confidence === 'number' ? res.data.confidence : 0;
+      if (cropCanvas) {
+        const res = await worker.recognize(cropCanvas);
+        const refinedText = (res.data.text || '').trim().replace(/\n+/g, ' ');
+        const refinedConf = typeof res.data.confidence === 'number' ? res.data.confidence : 0;
+        cropCanvas.width = 0;
+        cropCanvas.height = 0;
 
-      cropCanvas.width = 0;
-      cropCanvas.height = 0;
-
-      if (refinedText.length >= 4 && refinedConf >= target.confidence - 5) {
-        updatedLines[idx] = {
-          ...target,
-          text: refinedText,
-          confidence: Math.max(target.confidence, refinedConf),
-        };
+        if (refinedText.length >= 4 && refinedConf >= target.confidence - 5) {
+          nextText = refinedText;
+          nextConf = Math.max(target.confidence, refinedConf);
+        }
       }
+
+      // Dedicated 4x digits-and-slash pass on the exact SCU quantity word bbox (fixes 0/49 -> 749, 6/8, 48/49)
+      const scuWord = target.words?.find((w) =>
+        /^(?:[0-9OolI]+\s*[\/\\|]\s*[0-9OolI]+|[0-9]{2,4})$/.test(w.text)
+      );
+      if (scuWord && scuWord.bbox) {
+        const wPadX = 10;
+        const wPadY = 6;
+        const wsx = Math.max(0, Math.floor(scuWord.bbox.x0 - wPadX));
+        const wsy = Math.max(0, Math.floor(scuWord.bbox.y0 - wPadY));
+        const wsw = Math.min(
+          sourceCanvas.width - wsx,
+          Math.ceil(scuWord.bbox.x1 - scuWord.bbox.x0 + wPadX * 2)
+        );
+        const wsh = Math.min(
+          sourceCanvas.height - wsy,
+          Math.ceil(scuWord.bbox.y1 - scuWord.bbox.y0 + wPadY * 2)
+        );
+
+        const numCanvas = renderCleanGrayCrop(sourceCanvas, wsx, wsy, wsw, wsh, 4, false);
+        if (numCanvas) {
+          await worker.setParameters({
+            tessedit_pageseg_mode: PSM.SINGLE_LINE,
+            user_defined_dpi: '300',
+            tessedit_char_whitelist: '0123456789/',
+          });
+          const numRes = await worker.recognize(numCanvas);
+          const numText = (numRes.data.text || '').trim().replace(/\s+/g, '');
+          const numConf = typeof numRes.data.confidence === 'number' ? numRes.data.confidence : 0;
+          numCanvas.width = 0;
+          numCanvas.height = 0;
+
+          if (numConf >= 75 && /^(?:\d+\/\d+|\d{1,4})$/.test(numText)) {
+            const escapedOrig = scuWord.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const replaced = nextText.replace(new RegExp(escapedOrig), numText);
+            if (replaced !== nextText) {
+              nextText = replaced;
+              nextConf = Math.max(nextConf, numConf);
+            }
+          }
+        }
+      }
+
+      updatedLines[idx] = {
+        ...target,
+        text: nextText,
+        confidence: nextConf,
+      };
     }
   } catch (err) {
     console.warn('Pass-2 numeric refinement skipped:', err);
   } finally {
     await worker.setParameters({
       tessedit_pageseg_mode: PSM.SPARSE_TEXT,
+      user_defined_dpi: '300',
       tessedit_char_whitelist: '',
     });
   }
 
   return updatedLines;
+}
+
+/**
+ * Region-Split Fallback: When full-screen thresholded Pass 1 struggles with dim cyan/gray HUD lines,
+ * re-scan Header, Left Briefing, and Right Objectives directly from clean grayscale sourceCanvas.
+ */
+async function runRegionSplitFallback(
+  worker: Worker,
+  sourceCanvas: HTMLCanvasElement,
+  imgW: number,
+  imgH: number
+): Promise<{ text: string; confidence: number } | null> {
+  if (!sourceCanvas.width || !sourceCanvas.height) return null;
+
+  const regions = [
+    { sx: 0, sy: 0, sw: imgW, sh: Math.round(imgH * 0.28) },
+    { sx: 0, sy: Math.round(imgH * 0.22), sw: Math.round(imgW * 0.48), sh: Math.round(imgH * 0.74) },
+    {
+      sx: Math.round(imgW * 0.45),
+      sy: Math.round(imgH * 0.22),
+      sw: Math.round(imgW * 0.55),
+      sh: Math.round(imgH * 0.74),
+    },
+  ];
+
+  const texts: string[] = [];
+  const confs: number[] = [];
+
+  try {
+    await worker.setParameters({
+      tessedit_pageseg_mode: PSM.SINGLE_BLOCK,
+      user_defined_dpi: '300',
+      tessedit_char_whitelist: '',
+    });
+
+    for (const r of regions) {
+      const crop = renderCleanGrayCrop(sourceCanvas, r.sx, r.sy, r.sw, r.sh, 1.5, false);
+      if (!crop) continue;
+      const res = await worker.recognize(crop);
+      crop.width = 0;
+      crop.height = 0;
+      const t = (res.data.text || '').trim();
+      if (t) {
+        texts.push(t);
+        if (typeof res.data.confidence === 'number') confs.push(res.data.confidence);
+      }
+    }
+
+    if (texts.length === 0) return null;
+    const avg =
+      confs.length > 0 ? Math.round(confs.reduce((a, b) => a + b, 0) / confs.length) : 0;
+    return { text: texts.join('\n'), confidence: avg };
+  } catch (err) {
+    console.warn('Region-split grayscale fallback skipped:', err);
+    return null;
+  } finally {
+    await worker.setParameters({
+      tessedit_pageseg_mode: PSM.SPARSE_TEXT,
+      user_defined_dpi: '300',
+      tessedit_char_whitelist: '',
+    });
+  }
 }
 
 /**
@@ -813,7 +953,7 @@ export async function runClientSideOCR(
   await worker.setParameters({
     tessedit_pageseg_mode: PSM.SPARSE_TEXT,
     preserve_interword_spaces: '1',
-    user_defined_dpi: '150',
+    user_defined_dpi: '300',
     tessedit_char_whitelist: '',
   });
 
@@ -823,7 +963,7 @@ export async function runClientSideOCR(
 
   let lines = extractLinesFromBlocks(ret.data.blocks);
 
-  onProgress?.(78, 'Pass 2: Precision 4x extraction of aUEC reward & SCU quantities...');
+  onProgress?.(76, 'Pass 2: Precision 4x extraction of aUEC reward & SCU quantities...');
   const roiReward = await extractRewardFromHeaderROI(
     worker,
     preprocessed.sourceCanvas,
@@ -834,13 +974,7 @@ export async function runClientSideOCR(
 
   lines = await refineNumericLines(worker, preprocessed.sourceCanvas, lines, onProgress);
 
-  // Release both full-resolution OCR canvas backing buffers immediately
-  preprocessed.canvas.width = 0;
-  preprocessed.canvas.height = 0;
-  preprocessed.sourceCanvas.width = 0;
-  preprocessed.sourceCanvas.height = 0;
-
-  onProgress?.(92, 'Partitioning columns & fuzzy-matching VerseGuide locations...');
+  onProgress?.(88, 'Partitioning columns & fuzzy-matching VerseGuide locations...');
   const spatialText = buildSpatiallyPartitionedText(
     lines,
     preprocessed.width,
@@ -853,7 +987,43 @@ export async function runClientSideOCR(
       ? Math.round(lines.reduce((s, l) => s + l.confidence, 0) / lines.length)
       : Math.round(ret.data.confidence || 0);
 
-  const parsedData = parseStarCitizenData(spatialText, avgConfidence, roiReward ?? undefined);
+  let parsedData = parseStarCitizenData(spatialText, avgConfidence, roiReward ?? undefined);
+
+  // Trigger clean grayscale region-split fallback when Pass 1 struggles on dim/noisy HUDs
+  if (
+    parsedData.confidence < 78 ||
+    parsedData.matchedLocationsCount === 0 ||
+    (parsedData.totalSCU === 0 && parsedData.payout === 0)
+  ) {
+    onProgress?.(93, 'Low-confidence HUD detected — running clean grayscale column fallback...');
+    const regionRes = await runRegionSplitFallback(
+      worker,
+      preprocessed.sourceCanvas,
+      preprocessed.width,
+      preprocessed.height
+    );
+    if (regionRes) {
+      const regionParsed = parseStarCitizenData(
+        regionRes.text,
+        Math.max(avgConfidence, regionRes.confidence),
+        roiReward ?? undefined
+      );
+      const scoreParsed = (p: ParsedContractOCR) =>
+        p.matchedLocationsCount * 30 +
+        (p.totalSCU > 0 ? 25 : 0) +
+        (p.payout > 0 ? 20 : 0) +
+        p.confidence;
+      if (scoreParsed(regionParsed) > scoreParsed(parsedData)) {
+        parsedData = regionParsed;
+      }
+    }
+  }
+
+  // Release both full-resolution OCR canvas backing buffers immediately
+  preprocessed.canvas.width = 0;
+  preprocessed.canvas.height = 0;
+  preprocessed.sourceCanvas.width = 0;
+  preprocessed.sourceCanvas.height = 0;
 
   const durationSec = ((performance.now() - startTime) / 1000).toFixed(2);
   onProgress?.(100, `Scan complete in ${durationSec}s (${parsedData.confidence}% confidence)`);
@@ -904,10 +1074,20 @@ function normalizeOcrAlpha(str: string): string {
     .trim();
 }
 
+function normalizeOcrSwaps(str: string): string {
+  return normalizeOcrAlpha(str)
+    .replace(/rn/g, 'm')
+    .replace(/vv/g, 'w')
+    .replace(/0/g, 'o')
+    .replace(/5/g, 's')
+    .replace(/(?<=[a-z])1(?=[a-z])/g, 'l');
+}
+
 function cleanScuNumber(raw: string, locName?: string, fullContext?: string): number {
   if (!raw) return 0;
+  const hadSlashSeparator = /[\/\\|]/.test(raw);
   // Isolate right side of '0/49' or '0|49'
-  if (raw.includes('/') || raw.includes('\\') || raw.includes('|')) {
+  if (hadSlashSeparator) {
     const parts = raw.split(/[\/\\|]/);
     raw = parts[parts.length - 1];
   }
@@ -920,13 +1100,15 @@ function cleanScuNumber(raw: string, locName?: string, fullContext?: string): nu
   let val = parseInt(digits, 10);
   if (isNaN(val)) return 0;
 
-  // Star Citizen mobiGlas OCR artifact: '0/' glyph recognized as leading '7' or '17'
-  if (val >= 710 && val <= 799) {
-    val = val - 700;
-  } else if (val >= 7100 && val <= 7999) {
-    val = val - 7000;
-  } else if (val >= 1710 && val <= 1799) {
-    val = val - 1700;
+  // Star Citizen mobiGlas OCR artifact: un-slashed '0/' glyph recognized as leading '7' or '17'
+  if (!hadSlashSeparator) {
+    if (val >= 710 && val <= 799) {
+      val = val - 700;
+    } else if (val >= 7100 && val <= 7999) {
+      val = val - 7000;
+    } else if (val >= 1710 && val <= 1799) {
+      val = val - 1700;
+    }
   }
 
   // Common OCR 9 vs 8 confusion on Dudley location (0/49 -> 48)
@@ -939,15 +1121,22 @@ function cleanScuNumber(raw: string, locName?: string, fullContext?: string): nu
 
 function resolveCommodityName(text: string): string {
   const clean = normalizeOcrAlpha(text);
+  const swapped = normalizeOcrSwaps(text);
   if (!clean) return 'Carbon';
 
   // Common Star Citizen commodity OCR confusions
-  if (clean === 'wasts' || clean === 'vvaste' || clean === 'wa5te') return 'Waste';
-  if (clean === 'carban' || clean === 'carb0n') return 'Carbon';
+  if (clean === 'wasts' || swapped === 'wasts' || swapped === 'waste') return 'Waste';
+  if (clean === 'carban' || swapped === 'carban' || swapped === 'carbon') return 'Carbon';
 
-  // 1. Exact or substring match
+  // 1. Exact or substring match across raw & OCR-swap normalized forms
   for (const item of COMMODITY_ENTRIES) {
-    if (item.lower === clean || clean.includes(item.lower) || (clean.length >= 4 && item.lower.includes(clean))) {
+    if (
+      item.lower === clean ||
+      item.lower === swapped ||
+      clean.includes(item.lower) ||
+      swapped.includes(item.lower) ||
+      (clean.length >= 4 && item.lower.includes(clean))
+    ) {
       return item.name;
     }
   }
@@ -956,7 +1145,7 @@ function resolveCommodityName(text: string): string {
   let bestMatch: string | null = null;
   let bestScore = 0;
   for (const item of COMMODITY_ENTRIES) {
-    const score = similarityScore(clean, item.lower);
+    const score = Math.max(similarityScore(clean, item.lower), similarityScore(swapped, item.lower));
     if (score > bestScore) {
       bestScore = score;
       bestMatch = item.name;
@@ -976,7 +1165,7 @@ function resolveLocationName(text: string): { name: string | null; matchedKnown:
   // Strip prefix noise ("Freight elevator at", "Distribution center at", symbols)
   clean = clean
     .replace(
-      /^[-\s*•◇<>©]*(?:freight\s+elevator\s+at|freight\s+elevator|elevator\s+at)\s+/i,
+      /^[-\s*•◇<>©\[\]]*(?:freight\s+elevator\s+at|freight\s+elevator|elevator\s+at)\s+/i,
       ''
     )
     .trim();
@@ -990,10 +1179,11 @@ function resolveLocationName(text: string): { name: string | null; matchedKnown:
   }
 
   const lower = normalizeOcrAlpha(clean);
+  const lowerSwapped = normalizeOcrSwaps(clean);
 
   // 1. Direct substring match against full VerseGuide location catalog (longest first)
   for (const loc of SORTED_LOCATION_ENTRIES) {
-    if (lower.includes(loc.lower)) {
+    if (lower.includes(loc.lower) || lowerSwapped.includes(loc.lower)) {
       return { name: loc.name, matchedKnown: true };
     }
   }
@@ -1013,17 +1203,18 @@ function resolveLocationName(text: string): { name: string | null; matchedKnown:
   }
 
   const strippedLower = normalizeOcrAlpha(stripped);
+  const strippedSwapped = normalizeOcrSwaps(stripped);
 
   // 2. Substring or substantial reverse-inclusion match
   for (const loc of SORTED_LOCATION_ENTRIES) {
-    if (strippedLower.includes(loc.lower)) {
+    if (strippedLower.includes(loc.lower) || strippedSwapped.includes(loc.lower)) {
       return { name: loc.name, matchedKnown: true };
     }
   }
 
   if (strippedLower.length >= 6 && !strippedLower.includes('freight')) {
     for (const loc of SORTED_LOCATION_ENTRIES) {
-      if (loc.lower.includes(strippedLower)) {
+      if (loc.lower.includes(strippedLower) || loc.lower.includes(strippedSwapped)) {
         return { name: loc.name, matchedKnown: true };
       }
     }
@@ -1033,7 +1224,10 @@ function resolveLocationName(text: string): { name: string | null; matchedKnown:
   let bestLoc: string | null = null;
   let bestScore = 0;
   for (const loc of SORTED_LOCATION_ENTRIES) {
-    const score = similarityScore(strippedLower, loc.lower);
+    const score = Math.max(
+      similarityScore(strippedLower, loc.lower),
+      similarityScore(strippedSwapped, loc.lower)
+    );
     if (score > bestScore) {
       bestScore = score;
       bestLoc = loc.name;

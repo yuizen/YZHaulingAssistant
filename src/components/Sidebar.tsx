@@ -10,7 +10,7 @@ import {
   Coffee,
   History,
 } from 'lucide-react';
-import { APP_VERSION } from '../data/changelogsData';
+import { APP_VERSION } from '../data/appVersion';
 
 export type AppTab = 'hauling' | 'trading' | 'map' | 'guide' | 'ship' | 'changelogs';
 

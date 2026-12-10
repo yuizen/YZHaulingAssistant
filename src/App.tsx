@@ -384,6 +384,94 @@ export default function App() {
     []
   );
 
+  const handleExportBackup = useCallback(() => {
+    let customShips: unknown[] = [];
+    let customPlacements: Record<string, unknown> = {};
+    try {
+      const shipsRaw = localStorage.getItem('yx_custom_ships_v1');
+      if (shipsRaw) customShips = JSON.parse(shipsRaw);
+      const placementsRaw = localStorage.getItem('yx_ship_crate_placements_v1');
+      if (placementsRaw) customPlacements = JSON.parse(placementsRaw);
+    } catch {
+      // Ignore malformed optional storage keys during export
+    }
+
+    const payload = {
+      app: 'YX Hauling Assistant',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      selectedShipId,
+      contracts,
+      customShips,
+      customPlacements,
+    };
+
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `yx-hauling-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }, [contracts, selectedShipId]);
+
+  const handleImportBackup = useCallback(
+    (rawJson: string): { ok: boolean; count?: number; error?: string } => {
+      try {
+        const parsed = JSON.parse(rawJson);
+        const importedContracts: unknown[] = Array.isArray(parsed)
+          ? parsed
+          : parsed && Array.isArray(parsed.contracts)
+          ? parsed.contracts
+          : null;
+
+        if (!importedContracts) {
+          return { ok: false, error: 'Invalid backup format: missing contracts array.' };
+        }
+
+        const validContracts = importedContracts.filter(
+          (c): c is HaulingContract =>
+            Boolean(
+              c &&
+                typeof c === 'object' &&
+                typeof (c as HaulingContract).id === 'string' &&
+                typeof (c as HaulingContract).name === 'string' &&
+                Array.isArray((c as HaulingContract).payloads) &&
+                Array.isArray((c as HaulingContract).containers)
+            )
+        );
+
+        if (validContracts.length === 0 && importedContracts.length > 0) {
+          return { ok: false, error: 'Backup contains no valid hauling contract entries.' };
+        }
+
+        setContracts(validContracts);
+
+        if (parsed && !Array.isArray(parsed)) {
+          if (Array.isArray(parsed.customShips)) {
+            localStorage.setItem('yx_custom_ships_v1', JSON.stringify(parsed.customShips));
+          }
+          if (parsed.customPlacements && typeof parsed.customPlacements === 'object') {
+            localStorage.setItem(
+              'yx_ship_crate_placements_v1',
+              JSON.stringify(parsed.customPlacements)
+            );
+          }
+          if (typeof parsed.selectedShipId === 'string' && parsed.selectedShipId.trim()) {
+            handleSelectShipId(parsed.selectedShipId);
+          }
+        }
+
+        return { ok: true, count: validContracts.length };
+      } catch {
+        return { ok: false, error: 'Failed to parse JSON backup file.' };
+      }
+    },
+    [handleSelectShipId]
+  );
+
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-[#040812] text-slate-100 font-sans">
       {/* Sidebar Navigation */}
@@ -417,6 +505,8 @@ export default function App() {
               onPlotOnNavMap={handleOpenPlotOnNavMap}
               onPlotAllOnNavMap={handlePlotAllOnNavMap}
               onCompleteContracts={handleFinalizeCompletedRoute}
+              onExportBackup={handleExportBackup}
+              onImportBackup={handleImportBackup}
               selectedShip={selectedShip}
               communityCount={communityCount}
             />
