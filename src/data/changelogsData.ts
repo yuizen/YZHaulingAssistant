@@ -17,12 +17,27 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: 'v1.9.18',
+    date: 'Release 1.9.18',
+    title: 'Cloudflare Workers Builds Ready Configuration',
+    summary:
+      'Added Wrangler static-asset hosting configuration and Node 22 runtime pinning so default Cloudflare Git deployments build with npm run build and publish dist seamlessly via npx wrangler deploy.',
+    isLatest: true,
+    entries: [
+      {
+        category: 'feature',
+        title: 'Cloudflare Workers Static Assets & SPA Routing',
+        description:
+          'Configured wrangler.jsonc to serve ./dist as a Single-Page Application with automatic fallback handling and pinned Node 22 via .node-version for Vite 8 compatibility.',
+      },
+    ],
+  },
+  {
     version: 'v1.9.17',
     date: 'Release 1.9.17',
     title: 'Pure Client-Side Static Build Cleanup (Zero API / Zero Server)',
     summary:
       'Removed unused Gemini API metadata flags, unused Express server wrapper, and unnecessary backend dependencies so the entire application builds as a 100% client-side static bundle ready for free hosting anywhere.',
-    isLatest: true,
     entries: [
       {
         category: 'improvement',
