@@ -109,6 +109,15 @@ export function parseTelemetrySnapshot(raw: string): HaulingTelemetrySnapshot | 
         rawContract.ends_at_unix_ms ??
         details?.ends_at_unix_ms ??
         details?.endsAtUnixMs;
+      const cPayout =
+        rawContract.payout ??
+        rawContract.reward ??
+        rawContract.rewardUec ??
+        rawContract.reward_uec ??
+        details?.payout ??
+        details?.reward ??
+        details?.reward_uec ??
+        details?.rewardUec;
       const cRev = rawContract.revision ?? 0;
 
       snap.trackedContract = {
@@ -123,6 +132,8 @@ export function parseTelemetrySnapshot(raw: string): HaulingTelemetrySnapshot | 
           typeof cTotal === 'number' && Number.isFinite(cTotal) ? cTotal : undefined,
         endsAtUnixMs:
           typeof cEnds === 'number' && Number.isFinite(cEnds) ? cEnds : null,
+        payout:
+          typeof cPayout === 'number' && Number.isFinite(cPayout) && cPayout > 0 ? cPayout : null,
       };
     } else if (rawContract === null) {
       snap.trackedContract = null;

@@ -25,6 +25,57 @@ function normalizeTitle(val?: string): string {
 }
 
 /**
+ * Removes noisy Star Citizen reputation tier tags such as "[200/250/500/1000/2000/4000 Rep]".
+ */
+export function cleanBridgeTitle(val?: string): string {
+  if (!val) return '';
+  return val
+    .replace(/\s*\[[^\]]*\brep\b[^\]]*\]\s*/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Extracts origin ("from <Location>") or destination ("to <Location>") from a contract title
+ * when `current_objective` is unset on the telemetry frame.
+ */
+export function parseBridgeTitleStops(title?: string): {
+  origin?: string;
+  destination?: string;
+  system?: SystemName;
+} {
+  const cleaned = cleanBridgeTitle(title);
+  if (!cleaned) return {};
+  const out: { origin?: string; destination?: string; system?: SystemName } = {};
+
+  const toMatch = cleaned.match(/\bto\s+([A-Za-z0-9'& .-]+?)(?=\s*(?:\||\[|$))/i);
+  if (toMatch) {
+    const candidate = toMatch[1].replace(/[.,:;]+$/, '').trim();
+    const known = findLocationEntry(candidate);
+    if (known) {
+      out.destination = known.name;
+      out.system = known.system;
+    } else if (candidate.length >= 3) {
+      out.destination = candidate;
+    }
+  }
+
+  const fromMatch = cleaned.match(/\bfrom\s+([A-Za-z0-9'& .-]+?)(?=\s*(?:\||\[|$))/i);
+  if (fromMatch) {
+    const candidate = fromMatch[1].replace(/[.,:;]+$/, '').trim();
+    const known = findLocationEntry(candidate);
+    if (known) {
+      out.origin = known.name;
+      out.system = out.system || known.system;
+    } else if (candidate.length >= 3) {
+      out.origin = candidate;
+    }
+  }
+
+  return out;
+}
+
+/**
  * Extracts commodity, destination, delivered SCU, and total SCU from a Star Citizen 5.0
  * `tracked_contract.current_objective.text` line. Supports both 4.10+ and legacy phrasing:
  *  - "Deliver Carbon to Ruin Station above Pyro VI: 230/460 SCU"
@@ -126,9 +177,11 @@ export function matchBridgeToGameLogDraft(
 
 export interface FusedInitialForm {
   name: string;
+  payout: number | '';
   commodity: string;
   totalSCU: number | '';
   system?: SystemName;
+  giverName?: string;
   pickups: Array<{ location: string; scu: number | ''; commodity: string }>;
   destinations: Array<{ location: string; scu: number | ''; commodity: string }>;
   matchedGameLogDraft: GameLogDraft | null;
@@ -151,12 +204,19 @@ export function fuseInitialContractForm(params: {
   const matchedDraft =
     params.gameLogDraft || matchBridgeToGameLogDraft(bridgeContract, availableGameLogDrafts);
 
-  const hasBridge = Boolean(bridgeContract && (bridgeContract.title || bridgeContract.currentObjectiveText));
+  const hasBridge = Boolean(
+    bridgeContract &&
+      (bridgeContract.title ||
+        bridgeContract.currentObjectiveText ||
+        bridgeContract.giverName ||
+        bridgeContract.contractId)
+  );
   const hasLog = Boolean(matchedDraft);
 
   if (!hasBridge && !hasLog) {
     return {
       name: '',
+      payout: '',
       commodity: 'Carbon',
       totalSCU: '',
       system: bridgeSystem,
@@ -170,15 +230,37 @@ export function fuseInitialContractForm(params: {
   const keptFromBridge: string[] = [];
   const keptFromGameLog: string[] = [];
   const obj = parseBridgeObjective(bridgeContract?.currentObjectiveText);
+  const titleStops = parseBridgeTitleStops(bridgeContract?.title);
+  const cleanedBridgeTitle = cleanBridgeTitle(bridgeContract?.title);
 
-  // Title: Bridge > Game.log
+  // Title: Bridge (cleaned of [Rep] tags) > Game.log
   let name = '';
-  if (bridgeContract?.title) {
-    name = bridgeContract.title;
+  if (cleanedBridgeTitle) {
+    name = cleanedBridgeTitle;
     keptFromBridge.push('Title');
   } else if (matchedDraft?.name) {
-    name = matchedDraft.name;
+    name = cleanBridgeTitle(matchedDraft.name);
     keptFromGameLog.push('Title');
+  }
+
+  // Optional future Bridge payout (SC 5.0 types.proto does not send upfront reward today)
+  let payout: number | '' = '';
+  if (bridgeContract?.payout && bridgeContract.payout > 0) {
+    payout = bridgeContract.payout;
+    keptFromBridge.push(`Payout (${bridgeContract.payout.toLocaleString()} aUEC)`);
+  }
+
+  // Giver name from Bridge
+  if (bridgeContract?.giverName) {
+    keptFromBridge.push(`Giver (${bridgeContract.giverName})`);
+  }
+
+  // System from Bridge location or title stop
+  const resolvedSystem = bridgeSystem || titleStops.system || matchedDraft?.system;
+  if (bridgeSystem || titleStops.system) {
+    keptFromBridge.push(`System (${bridgeSystem || titleStops.system})`);
+  } else if (matchedDraft?.system) {
+    keptFromGameLog.push(`System (${matchedDraft.system})`);
   }
 
   // Commodity: Bridge > Game.log > Carbon fallback
@@ -201,25 +283,44 @@ export function fuseInitialContractForm(params: {
     keptFromGameLog.push(`${matchedDraft.totalSCU} SCU`);
   }
 
+  // Objective progress counter & contract ID & deadline from Bridge
+  if (typeof bridgeContract?.objectivesTotal === 'number' && bridgeContract.objectivesTotal > 0) {
+    keptFromBridge.push(`Obj ${bridgeContract.objectivesCompleted ?? 0}/${bridgeContract.objectivesTotal}`);
+  }
+  if (bridgeContract?.contractId) {
+    keptFromBridge.push('ID');
+  }
   if (bridgeContract?.endsAtUnixMs) {
     keptFromBridge.push('Deadline');
   }
 
-  // Pickups: Game.log carries full multi-stop list
-  const pickups: Array<{ location: string; scu: number | ''; commodity: string }> =
+  // Pickups: Game.log carries full multi-stop list, enrich with Bridge title origin if empty
+  let pickups: Array<{ location: string; scu: number | ''; commodity: string }> =
     matchedDraft?.pickups && matchedDraft.pickups.length > 0
       ? matchedDraft.pickups.map((p) => ({
           location: p.location || '',
           scu: p.scu && p.scu > 0 ? p.scu : ('' as const),
           commodity: p.commodity || commodity,
         }))
-      : [{ location: '', scu: '', commodity }];
+      : [];
 
-  if (matchedDraft?.pickups && matchedDraft.pickups.length > 0) {
-    keptFromGameLog.push(`${matchedDraft.pickups.length} Pickup${matchedDraft.pickups.length > 1 ? 's' : ''}`);
+  if (pickups.length > 0) {
+    keptFromGameLog.push(`${matchedDraft!.pickups.length} Pickup${matchedDraft!.pickups.length > 1 ? 's' : ''}`);
+  }
+  if (titleStops.origin && !pickups.some((p) => normalizeTitle(p.location) === normalizeTitle(titleStops.origin))) {
+    const emptyIdx = pickups.findIndex((p) => !p.location.trim());
+    if (emptyIdx >= 0) {
+      pickups[emptyIdx] = { ...pickups[emptyIdx], location: titleStops.origin };
+    } else {
+      pickups.push({ location: titleStops.origin, scu: typeof totalSCU === 'number' ? totalSCU : '', commodity });
+    }
+    keptFromBridge.push(`Origin (${titleStops.origin})`);
+  }
+  if (pickups.length === 0) {
+    pickups = [{ location: '', scu: '', commodity }];
   }
 
-  // Destinations: Game.log list enriched with Bridge objective destination if missing
+  // Destinations: Game.log list enriched with Bridge objective or title destination
   let destinations: Array<{ location: string; scu: number | ''; commodity: string }> = [];
   if (matchedDraft?.destinations && matchedDraft.destinations.length > 0) {
     destinations = matchedDraft.destinations.map((d) => ({
@@ -229,17 +330,25 @@ export function fuseInitialContractForm(params: {
     }));
     keptFromGameLog.push(`${matchedDraft.destinations.length} Dropoff${matchedDraft.destinations.length > 1 ? 's' : ''}`);
   }
-  if (obj.destination) {
+  const bridgeDest = obj.destination || titleStops.destination;
+  if (bridgeDest) {
     const alreadyPresent = destinations.some(
-      (d) => normalizeTitle(d.location) === normalizeTitle(obj.destination)
+      (d) => normalizeTitle(d.location) === normalizeTitle(bridgeDest)
     );
     if (!alreadyPresent) {
-      destinations.push({
-        location: obj.destination,
-        scu: typeof totalSCU === 'number' ? totalSCU : '',
-        commodity,
-      });
-      keptFromBridge.push(`Destination (${obj.destination})`);
+      const emptyIdx = destinations.findIndex((d) => !d.location.trim());
+      if (emptyIdx >= 0) {
+        destinations[emptyIdx] = { ...destinations[emptyIdx], location: bridgeDest };
+      } else {
+        destinations.push({
+          location: bridgeDest,
+          scu: typeof totalSCU === 'number' ? totalSCU : '',
+          commodity,
+        });
+      }
+      keptFromBridge.push(`Destination (${bridgeDest})`);
+    } else if (bridgeDest) {
+      keptFromBridge.push(`Destination (${bridgeDest})`);
     }
   }
   if (destinations.length === 0) {
@@ -251,9 +360,11 @@ export function fuseInitialContractForm(params: {
 
   return {
     name,
+    payout,
     commodity,
     totalSCU,
-    system: bridgeSystem || matchedDraft?.system,
+    system: resolvedSystem,
+    giverName: bridgeContract?.giverName,
     pickups,
     destinations,
     matchedGameLogDraft: matchedDraft,
@@ -261,8 +372,8 @@ export function fuseInitialContractForm(params: {
     telemetryContractId: bridgeContract?.contractId,
     fusionSummary: {
       mode,
-      keptFromBridge,
-      keptFromGameLog,
+      keptFromBridge: Array.from(new Set(keptFromBridge)),
+      keptFromGameLog: Array.from(new Set(keptFromGameLog)),
       filledFromOcr: [],
       matchedMissionId: matchedDraft?.missionId,
       matchedTelemetryId: bridgeContract?.contractId,
@@ -308,17 +419,30 @@ export function fuseOcrWithSources(params: {
   // Layer authoritative Bridge fields on top (only when bridgeContract is present)
   if (bridgeContract) {
     const obj = parseBridgeObjective(bridgeContract.currentObjectiveText);
+    const titleStops = parseBridgeTitleStops(bridgeContract.title);
+    const cleanedTitle = cleanBridgeTitle(bridgeContract.title);
     const out: ParsedContractOCR = {
       ...working,
       pickups: working.pickups.map((p) => ({ ...p })),
       destinations: working.destinations.map((d) => ({ ...d })),
     };
 
-    if (bridgeContract.title) {
-      out.name = bridgeContract.title;
+    if (cleanedTitle) {
+      out.name = cleanedTitle;
       keptFromBridge.push('Title');
     } else if (!gameLogDraft && ocr.name) {
       filledFromOcr.push('Title');
+    }
+
+    if (bridgeContract.payout && bridgeContract.payout > 0) {
+      out.payout = bridgeContract.payout;
+      keptFromBridge.push(`Payout (${bridgeContract.payout.toLocaleString()} aUEC)`);
+    } else if (!gameLogDraft && ocr.payout > 0) {
+      filledFromOcr.push('Payout');
+    }
+
+    if (bridgeContract.giverName) {
+      keptFromBridge.push(`Giver (${bridgeContract.giverName})`);
     }
 
     if (obj.commodity) {
@@ -335,28 +459,31 @@ export function fuseOcrWithSources(params: {
       filledFromOcr.push('Total SCU');
     }
 
-    if (obj.destination) {
+    const bridgeDest = obj.destination || titleStops.destination;
+    if (bridgeDest) {
       const hasDest = out.destinations.some(
-        (d) => normalizeTitle(d.location) === normalizeTitle(obj.destination)
+        (d) => normalizeTitle(d.location) === normalizeTitle(bridgeDest)
       );
       if (!hasDest && out.destinations.length === 0) {
         out.destinations = [
           {
-            location: obj.destination,
+            location: bridgeDest,
             scu: out.totalSCU || (ocr.totalSCU > 0 ? ocr.totalSCU : 0),
             commodity: out.commodity,
           },
         ];
-        keptFromBridge.push(`Destination (${obj.destination})`);
+        keptFromBridge.push(`Destination (${bridgeDest})`);
       } else if (!hasDest && out.destinations.length === 1 && !out.destinations[0].location.trim()) {
         out.destinations = [
           {
-            location: obj.destination,
+            location: bridgeDest,
             scu: out.destinations[0].scu || out.totalSCU || (ocr.totalSCU > 0 ? ocr.totalSCU : 0),
             commodity: out.commodity,
           },
         ];
-        keptFromBridge.push(`Destination (${obj.destination})`);
+        keptFromBridge.push(`Destination (${bridgeDest})`);
+      } else if (hasDest) {
+        keptFromBridge.push(`Destination (${bridgeDest})`);
       }
     } else if (!gameLogDraft && ocr.destinations.length > 0) {
       filledFromOcr.push('Dropoffs');
@@ -364,10 +491,15 @@ export function fuseOcrWithSources(params: {
 
     if (!gameLogDraft) {
       if (ocr.pickups.length > 0) filledFromOcr.push('Pickups');
-      if (ocr.payout > 0) filledFromOcr.push('Payout');
       if (ocr.maxBox > 0) filledFromOcr.push(`Max ${ocr.maxBox} SCU`);
     }
 
+    if (typeof bridgeContract.objectivesTotal === 'number' && bridgeContract.objectivesTotal > 0) {
+      keptFromBridge.push(`Obj ${bridgeContract.objectivesCompleted ?? 0}/${bridgeContract.objectivesTotal}`);
+    }
+    if (bridgeContract.contractId) {
+      keptFromBridge.push('ID');
+    }
     if (bridgeContract.endsAtUnixMs) {
       keptFromBridge.push('Deadline');
     }

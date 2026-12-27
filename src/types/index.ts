@@ -53,6 +53,7 @@ export interface HaulingContract {
   gameLogMissionId?: string;
   gameLogContractKey?: string;
   telemetryContractId?: string;
+  giverName?: string;
   endsAtUnixMs?: number;
 }
 
@@ -164,6 +165,7 @@ export interface TelemetryTrackedContract {
   objectivesCompleted?: number;
   objectivesTotal?: number;
   endsAtUnixMs?: number | null;
+  payout?: number | null;
 }
 
 export interface HaulingTelemetrySnapshot {

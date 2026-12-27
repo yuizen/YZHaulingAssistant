@@ -592,7 +592,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                 )}
               </div>
               <div className="text-white font-semibold truncate">
-                {liveTC?.title || latestDraft.name}
+                {(liveTC?.title || latestDraft.name).replace(/\s*\[[^\]]*\brep\b[^\]]*\]\s*/gi, ' ').replace(/\s+/g, ' ').trim()}
               </div>
               <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-x-2">
                 {latestDraft.system && <span className="text-amber-300">{latestDraft.system}</span>}

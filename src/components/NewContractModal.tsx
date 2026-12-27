@@ -89,8 +89,9 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
   const [activeGameLogDraft, setActiveGameLogDraft] = useState<GameLogDraft | null>(null);
   const [fusionSummary, setFusionSummary] = useState<ContractFusionSummary | null>(null);
   const [matchedTelemetryId, setMatchedTelemetryId] = useState<string | undefined>(undefined);
+  const [fusedGiverName, setFusedGiverName] = useState<string | undefined>(undefined);
   const [fusedEndsAtUnixMs, setFusedEndsAtUnixMs] = useState<number | undefined>(undefined);
-  const [payoutSource, setPayoutSource] = useState<'manual' | 'ocr' | null>(null);
+  const [payoutSource, setPayoutSource] = useState<'manual' | 'ocr' | 'bridge' | null>(null);
   const initSessionKeyRef = useRef<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const modalContentRef = useRef<HTMLDivElement>(null);
@@ -144,8 +145,8 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
     const ts = Date.now();
     setName(fused.name);
     if (!preserveUserPayout) {
-      setPayout('');
-      setPayoutSource(null);
+      setPayout(fused.payout);
+      setPayoutSource(typeof fused.payout === 'number' && fused.payout > 0 ? 'bridge' : null);
     }
     setMaxBox(8);
     setCommodity(fused.commodity);
@@ -170,6 +171,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
     setActiveGameLogDraft(fused.matchedGameLogDraft);
     setFusionSummary(fused.fusionSummary);
     setMatchedTelemetryId(fused.telemetryContractId);
+    setFusedGiverName(fused.giverName);
     setFusedEndsAtUnixMs(fused.endsAtUnixMs);
   };
 
@@ -244,6 +246,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
       setActiveGameLogDraft(null);
       setFusionSummary(null);
       setMatchedTelemetryId(contractToEdit.telemetryContractId);
+      setFusedGiverName(contractToEdit.giverName);
       setFusedEndsAtUnixMs(contractToEdit.endsAtUnixMs ?? undefined);
     } else {
       applyLiveFusionToForm(false);
@@ -731,6 +734,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
       gameLogMissionId: contractToEdit?.gameLogMissionId || activeGameLogDraft?.missionId,
       gameLogContractKey: contractToEdit?.gameLogContractKey || activeGameLogDraft?.contractKey,
       telemetryContractId: contractToEdit?.telemetryContractId || matchedTelemetryId || telemetryContract?.contractId,
+      giverName: contractToEdit?.giverName || fusedGiverName || telemetryContract?.giverName,
       endsAtUnixMs: contractToEdit?.endsAtUnixMs ?? fusedEndsAtUnixMs ?? telemetryContract?.endsAtUnixMs ?? undefined,
     };
 
@@ -836,9 +840,13 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                       )}
                     </span>
                   </div>
-                  {telemetryContract.currentObjectiveText && (
+                  {telemetryContract.currentObjectiveText ? (
                     <div className="text-slate-400 truncate" title={telemetryContract.currentObjectiveText}>
                       {telemetryContract.currentObjectiveText}
+                    </div>
+                  ) : (
+                    <div className="text-slate-500 italic">
+                      No active HUD objective text sent by game yet (current_objective unset)
                     </div>
                   )}
                 </div>
@@ -896,12 +904,14 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                 {payoutSource && (
                   <span
                     className={`text-[9px] font-mono px-1.5 py-0.2 rounded border uppercase ${
-                      payoutSource === 'ocr'
+                      payoutSource === 'bridge'
+                        ? 'text-teal-300 bg-teal-950/60 border-teal-500/40'
+                        : payoutSource === 'ocr'
                         ? 'text-sky-300 bg-sky-950/60 border-sky-500/40'
                         : 'text-emerald-300 bg-emerald-950/60 border-emerald-500/40'
                     }`}
                   >
-                    {payoutSource === 'ocr' ? 'OCR' : 'Manual'}
+                    {payoutSource === 'bridge' ? 'Bridge' : payoutSource === 'ocr' ? 'OCR' : 'Manual'}
                   </span>
                 )}
               </div>
@@ -916,9 +926,8 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                     setPayout(v === '' ? '' : Number(v));
                     setPayoutSource(v === '' ? null : 'manual');
                   }}
-                  className="w-full bg-[#070c16] border border-[#1e314f] focus:border-teal-400 rounded-lg pl-3 pr-8 py-2 text-sm text-[#f6b245] font-mono font-bold focus:outline-none focus:ring-1 focus:ring-teal-400/40"
-                  placeholder="745250"
-                  required
+                  className="w-full bg-[#070c16] border border-[#1e314f] focus:border-teal-400 rounded-lg pl-3 pr-8 py-2 text-sm text-[#f6b245] placeholder:text-slate-600 placeholder:font-normal font-mono font-bold focus:outline-none focus:ring-1 focus:ring-teal-400/40"
+                  placeholder="Enter payout..."
                 />
                 {payout !== '' && (
                   <button
@@ -934,6 +943,11 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                   </button>
                 )}
               </div>
+              {payout === '' && (
+                <span className="text-[9px] text-slate-500 font-mono block mt-1 leading-tight">
+                  Optional · Not in SC 5.0 telemetry or Game.log (type or scan OCR)
+                </span>
+              )}
             </div>
 
             <div>
@@ -1231,8 +1245,8 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                 onChange={(e) =>
                   handleTotalSCUChange(e.target.value === '' ? '' : Number(e.target.value))
                 }
-                placeholder="Total contract SCU (e.g. 281)..."
-                className="w-full bg-[#060a14] border border-[#1d2f4d] focus:border-teal-400 rounded-lg px-3 py-2 text-sm text-teal-300 font-mono font-bold focus:outline-none"
+                placeholder="Enter total SCU..."
+                className="w-full bg-[#060a14] border border-[#1d2f4d] focus:border-teal-400 rounded-lg px-3 py-2 text-sm text-teal-300 placeholder:text-slate-600 placeholder:font-normal font-mono font-bold focus:outline-none"
                 required
               />
               <span className="text-[10px] text-slate-500 font-mono block mt-0.5">

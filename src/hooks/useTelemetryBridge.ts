@@ -253,6 +253,7 @@ export function useTelemetryBridge(options: UseTelemetryBridgeOptions = {}) {
                   objectivesCompleted: incoming.objectivesCompleted ?? prevTC.objectivesCompleted,
                   objectivesTotal: incoming.objectivesTotal ?? prevTC.objectivesTotal,
                   endsAtUnixMs: incoming.endsAtUnixMs ?? prevTC.endsAtUnixMs ?? null,
+                  payout: incoming.payout ?? prevTC.payout ?? null,
                 }
               : incoming;
             const isIdentical =
@@ -264,7 +265,8 @@ export function useTelemetryBridge(options: UseTelemetryBridgeOptions = {}) {
               prevTC.currentObjectiveText === merged.currentObjectiveText &&
               prevTC.objectivesCompleted === merged.objectivesCompleted &&
               prevTC.objectivesTotal === merged.objectivesTotal &&
-              prevTC.endsAtUnixMs === merged.endsAtUnixMs;
+              prevTC.endsAtUnixMs === merged.endsAtUnixMs &&
+              prevTC.payout === merged.payout;
             nextTracked = isIdentical ? prevTC : merged;
           }
 

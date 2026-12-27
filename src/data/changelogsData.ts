@@ -17,12 +17,45 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: 'v1.9.21',
+    date: 'Release 1.9.21',
+    title: 'Full Bridge Fusion, Editable Form Guard & Clean Placeholders',
+    summary:
+      'Extracted all available Bridge trackedContract fields (giver, system, title-inferred stops, objective progress, contract ID, deadline, and optional future payout), locked Add Contract edits against live telemetry ticks, replaced misleading numeric placeholders, and tightened OCR reward filtering.',
+    isLatest: true,
+    entries: [
+      {
+        category: 'fix',
+        title: 'Prevent Live Telemetry Ticks From Resetting Modal Edits',
+        description:
+          'Initialized Add Contract once per open session so 1–2 Hz Bridge/Game.log updates never wipe payout edits or added pickup/destination rows; added explicit Re-sync Live button.',
+      },
+      {
+        category: 'improvement',
+        title: 'Full Bridge Field Extraction & Title Cleanup',
+        description:
+          'Parsed destinations/origins from tracked contract titles when current_objective is unset, stripped noisy [Rep] suffixes, saved giverName, and displayed every fused Bridge field in source chips.',
+      },
+      {
+        category: 'ui',
+        title: 'Clear Empty Placeholders & Optional Payout',
+        description:
+          'Replaced placeholder="745250" and sample SCU placeholders with neutral text so empty inputs never look falsely pre-filled, and noted that SC 5.0 telemetry exposes wallet uec_balance rather than upfront reward.',
+      },
+      {
+        category: 'fix',
+        title: 'Tightened OCR Reward Parsing & Dual-Case Telemetry Support',
+        description:
+          'Accepted both camelCase and snake_case/nested proto payloads, rejected low-confidence ungrouped OCR reward guesses, and preserved manual payouts.',
+      },
+    ],
+  },
+  {
     version: 'v1.9.20',
     date: 'Release 1.9.20',
     title: 'Optional Game.log Live Sync & OCR Cross-Check',
     summary:
       'Added an optional browser-native Game.log integration that explains unlocked features upfront, prompts to pre-fill newly accepted hauling contracts, preserves verified Game.log fields during OCR cross-checks, and keeps all existing features working unchanged if declined.',
-    isLatest: true,
     entries: [
       {
         category: 'feature',
