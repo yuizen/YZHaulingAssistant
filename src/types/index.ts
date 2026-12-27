@@ -125,6 +125,11 @@ export interface ContractFusionSummary {
   filledFromOcr: string[];
   matchedMissionId?: string;
   matchedTelemetryId?: string;
+  bridgeMismatch?: {
+    bridgeDestination: string;
+    ocrDestinations: string[];
+    bridgeTitle?: string;
+  };
 }
 
 export type RouteOptimizationMode = 'density' | 'shortest' | 'internal_first';

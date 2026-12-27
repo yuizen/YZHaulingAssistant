@@ -239,11 +239,25 @@ export function useTelemetryBridge(options: UseTelemetryBridgeOptions = {}) {
           } else if (snap.trackedContract !== undefined) {
             const incoming = snap.trackedContract;
             const prevTC = prev.trackedContract;
+            const normContractStr = (v?: string) =>
+              (v || '')
+                .toLowerCase()
+                .replace(/[‘’`]/g, "'")
+                .replace(/\s*\[[^\]]*\brep\b[^\]]*\]\s*/gi, ' ')
+                .replace(/[^a-z0-9]+/g, ' ')
+                .trim();
+            const idChanged = Boolean(
+              incoming.contractId && prevTC?.contractId && incoming.contractId !== prevTC.contractId
+            );
+            const titleChanged = Boolean(
+              incoming.title && prevTC?.title && normContractStr(incoming.title) !== normContractStr(prevTC.title)
+            );
             const sameContract =
-              prevTC &&
-              (!incoming.contractId || !prevTC.contractId || incoming.contractId === prevTC.contractId) &&
-              incoming.revision === prevTC.revision;
-            const merged = sameContract
+              Boolean(prevTC) &&
+              !idChanged &&
+              !titleChanged &&
+              incoming.revision === prevTC!.revision;
+            const merged = sameContract && prevTC
               ? {
                   revision: incoming.revision,
                   contractId: incoming.contractId ?? prevTC.contractId,

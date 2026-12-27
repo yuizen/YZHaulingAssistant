@@ -20,16 +20,19 @@ const SORTED_COMMODITIES = [...COMMODITIES_LIST].sort((a, b) => b.length - a.len
 function normalizeTitle(val?: string): string {
   return (val || '')
     .toLowerCase()
+    .replace(/[‘’`]/g, "'")
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
 }
 
 /**
- * Removes noisy Star Citizen reputation tier tags such as "[200/250/500/1000/2000/4000 Rep]".
+ * Removes noisy Star Citizen reputation tier tags such as "[200/250/500/1000/2000/4000 Rep]"
+ * and normalizes curly apostrophes.
  */
 export function cleanBridgeTitle(val?: string): string {
   if (!val) return '';
   return val
+    .replace(/[‘’`]/g, "'")
     .replace(/\s*\[[^\]]*\brep\b[^\]]*\]\s*/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -84,7 +87,7 @@ export function parseBridgeTitleStops(title?: string): {
  */
 export function parseBridgeObjective(text?: string): ParsedBridgeObjective {
   if (!text || !text.trim()) return {};
-  const cleaned = text.replace(/\s+/g, ' ').trim();
+  const cleaned = text.replace(/[‘’`]/g, "'").replace(/\s+/g, ' ').trim();
   const out: ParsedBridgeObjective = {};
 
   // SCU progress counter (e.g. "230/460 SCU" or "Deliver 0/419 of Carbon")
@@ -134,7 +137,8 @@ export function matchBridgeToGameLogDraft(
   const bTitle = normalizeTitle(bridgeContract.title);
   const bId = normalizeTitle(bridgeContract.contractId);
   const parsedObj = parseBridgeObjective(bridgeContract.currentObjectiveText);
-  const bDest = normalizeTitle(parsedObj.destination);
+  const titleStops = parseBridgeTitleStops(bridgeContract.title);
+  const bDest = normalizeTitle(parsedObj.destination || titleStops.destination);
   const bComm = normalizeTitle(parsedObj.commodity);
 
   let best: GameLogDraft | null = null;
@@ -460,11 +464,25 @@ export function fuseOcrWithSources(params: {
     }
 
     const bridgeDest = obj.destination || titleStops.destination;
+    const ocrNamedDests = ocr.destinations.filter((d) => d.location.trim().length > 0);
+    const ocrHasBridgeDest = bridgeDest
+      ? ocrNamedDests.some((d) => normalizeTitle(d.location) === normalizeTitle(bridgeDest))
+      : false;
+    let bridgeMismatch: ContractFusionSummary['bridgeMismatch'];
+
     if (bridgeDest) {
       const hasDest = out.destinations.some(
         (d) => normalizeTitle(d.location) === normalizeTitle(bridgeDest)
       );
-      if (!hasDest && out.destinations.length === 0) {
+      if (ocrHasBridgeDest && !hasDest) {
+        // Both Bridge and OCR agree on the destination (overrides a stale Game.log destination)
+        out.destinations = ocrNamedDests.map((d) => ({
+          location: d.location,
+          scu: d.scu || out.totalSCU || (ocr.totalSCU > 0 ? ocr.totalSCU : 0),
+          commodity: d.commodity || out.commodity,
+        }));
+        keptFromBridge.push(`Destination (${bridgeDest})`);
+      } else if (!hasDest && out.destinations.length === 0) {
         out.destinations = [
           {
             location: bridgeDest,
@@ -484,6 +502,14 @@ export function fuseOcrWithSources(params: {
         keptFromBridge.push(`Destination (${bridgeDest})`);
       } else if (hasDest) {
         keptFromBridge.push(`Destination (${bridgeDest})`);
+      }
+
+      if (ocrNamedDests.length > 0 && !ocrHasBridgeDest) {
+        bridgeMismatch = {
+          bridgeDestination: bridgeDest,
+          ocrDestinations: Array.from(new Set(ocrNamedDests.map((d) => d.location))),
+          bridgeTitle: cleanedTitle || undefined,
+        };
       }
     } else if (!gameLogDraft && ocr.destinations.length > 0) {
       filledFromOcr.push('Dropoffs');
@@ -515,6 +541,7 @@ export function fuseOcrWithSources(params: {
         filledFromOcr: dedup(filledFromOcr.filter((item) => !keptFromBridge.includes(item))),
         matchedMissionId: gameLogDraft?.missionId,
         matchedTelemetryId: bridgeContract.contractId,
+        bridgeMismatch,
       },
     };
   }

@@ -4,7 +4,8 @@ import { COMMODITIES_LIST, LOCATIONS_LIST, getCargoElevatorType, getCargoElevato
 import { getShipHaulingCapacity, getShipVaultCapacity, getShipManualOnlyCapacity } from '../data/shipsData';
 import { calculateContainerBreakdown } from '../utils/cargoMath';
 import { findMatchingGameLogDraft } from '../utils/gameLogParser';
-import { fuseInitialContractForm, fuseOcrWithSources, matchBridgeToGameLogDraft } from '../utils/contractFusion';
+import { cleanBridgeTitle, fuseInitialContractForm, fuseOcrWithSources, matchBridgeToGameLogDraft } from '../utils/contractFusion';
+import type { ParsedContractOCR } from '../utils/tesseractOcr';
 import { X, Camera, Upload, Plus, Trash2, Check, Search, Sparkles, MapPin, Divide, Lock, Unlock, FileText, AlertTriangle, ChevronDown, ChevronUp, Radio, PlugZap, RefreshCw } from 'lucide-react';
 
 interface NewContractModalProps {
@@ -93,6 +94,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
   const [fusedEndsAtUnixMs, setFusedEndsAtUnixMs] = useState<number | undefined>(undefined);
   const [payoutSource, setPayoutSource] = useState<'manual' | 'ocr' | 'bridge' | null>(null);
   const initSessionKeyRef = useRef<string | null>(null);
+  const lastOcrParsedRef = useRef<ParsedContractOCR | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const modalContentRef = useRef<HTMLDivElement>(null);
 
@@ -179,6 +181,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
   useEffect(() => {
     if (!isOpen) {
       initSessionKeyRef.current = null;
+      lastOcrParsedRef.current = null;
       return;
     }
 
@@ -249,6 +252,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
       setFusedGiverName(contractToEdit.giverName);
       setFusedEndsAtUnixMs(contractToEdit.endsAtUnixMs ?? undefined);
     } else {
+      lastOcrParsedRef.current = null;
       applyLiveFusionToForm(false);
     }
     setOcrLog(null);
@@ -332,6 +336,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
         setOcrProgress(progress);
         setOcrLog(status);
       });
+      lastOcrParsedRef.current = parsed;
 
       // Read FRESH live state AFTER async OCR finishes so nothing is ever stale
       const ctx = liveCtxRef.current;
@@ -442,6 +447,33 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
     }
   };
   handleImageProcessRef.current = handleImageProcess;
+
+  const handleUseScreenshotContract = () => {
+    const parsed = lastOcrParsedRef.current;
+    if (!parsed) return;
+    setActiveGameLogDraft(null);
+    setMatchedTelemetryId(undefined);
+    setFusedGiverName(undefined);
+    setFusedEndsAtUnixMs(undefined);
+    setFusionSummary({
+      mode: 'ocr',
+      keptFromBridge: [],
+      keptFromGameLog: [],
+      filledFromOcr: [
+        parsed.name ? 'Title' : '',
+        parsed.payout > 0 ? 'Payout' : '',
+        parsed.commodity ? 'Commodity' : '',
+        parsed.totalSCU > 0 ? 'Total SCU' : '',
+        parsed.pickups.length > 0 ? 'Pickups' : '',
+        parsed.destinations.length > 0 ? 'Dropoffs' : '',
+      ].filter(Boolean),
+    });
+    applyScannedContractData(parsed);
+    setPayoutSource(parsed.payout > 0 ? 'ocr' : null);
+    setOcrLog(
+      `Switched to Screenshot Contract: ${parsed.name} (${parsed.totalSCU > 0 ? `${parsed.totalSCU} SCU` : 'SCU unverified'} · ${parsed.payout > 0 ? `${parsed.payout.toLocaleString()} aUEC` : 'payout unverified'})`
+    );
+  };
 
   const runFallbackOcr = (sampleVariant?: 'multi-pickup' | 'multi-dropoff') => {
     setOcrProgress(40);
@@ -899,7 +931,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                 </div>
               </div>
 
-              {telemetryContract && (telemetryContract.giverName || telemetryContract.currentObjectiveText || telemetryContract.objectivesTotal) && (
+              {telemetryContract && (telemetryContract.title || telemetryContract.giverName || telemetryContract.currentObjectiveText || telemetryContract.objectivesTotal) && (
                 <div className="text-[10px] text-slate-300 bg-[#060d18]/70 border border-teal-500/25 rounded-lg px-2.5 py-1.5 space-y-0.5">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="text-teal-300 font-semibold truncate">
@@ -918,6 +950,11 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                       )}
                     </span>
                   </div>
+                  {telemetryContract.title && (
+                    <div className="text-slate-200 truncate" title={cleanBridgeTitle(telemetryContract.title)}>
+                      Tracked: {cleanBridgeTitle(telemetryContract.title)}
+                    </div>
+                  )}
                   {telemetryContract.currentObjectiveText ? (
                     <div className="text-slate-400 truncate" title={telemetryContract.currentObjectiveText}>
                       {telemetryContract.currentObjectiveText}
@@ -926,6 +963,30 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                     <div className="text-slate-500 italic">
                       No active HUD objective text sent by game yet (current_objective unset)
                     </div>
+                  )}
+                </div>
+              )}
+
+              {fusionSummary?.bridgeMismatch && (
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[10px] bg-amber-950/45 border border-amber-500/50 rounded-lg px-2.5 py-2 text-amber-200">
+                  <div className="flex items-start gap-1.5 min-w-0">
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                    <span>
+                      Contract mismatch: Bridge is tracking{' '}
+                      <strong className="text-white">{fusionSummary.bridgeMismatch.bridgeDestination}</strong>
+                      , but screenshot is{' '}
+                      <strong className="text-amber-300">{fusionSummary.bridgeMismatch.ocrDestinations.join(', ')}</strong>.
+                      Track the matching contract in-game or switch to the screenshot.
+                    </span>
+                  </div>
+                  {lastOcrParsedRef.current && (
+                    <button
+                      type="button"
+                      onClick={handleUseScreenshotContract}
+                      className="shrink-0 px-2.5 py-1 rounded bg-amber-400 hover:bg-amber-300 text-[#1b1202] font-bold cursor-pointer transition-colors"
+                    >
+                      Use Screenshot Contract
+                    </button>
                   )}
                 </div>
               )}

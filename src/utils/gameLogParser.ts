@@ -40,6 +40,8 @@ interface InternalMissionAccumulator {
   dropoffObjectiveIds: Set<string>;
   pickups: GameLogStopHint[];
   destinations: GameLogStopHint[];
+  contractKeyOriginHint?: string;
+  contractKeyDestinationHint?: string;
   rawObjectives: string[];
   detectedAt: string;
 }
@@ -60,6 +62,10 @@ const SORTED_COMMODITIES_BY_LEN = [...COMMODITIES_LIST].sort(
 const INTERNAL_LOCATION_CODE_MAP: Record<string, string> = {
   RR_P6_LEO: 'Ruin Station',
   PYRO6_LEO: 'Ruin Station',
+  RR_P5_L5: "Rat's Nest",
+  PYRO5_L5: "Rat's Nest",
+  RATS_NEST: "Rat's Nest",
+  STANTON_GATEWAY: 'Stanton Gateway (Pyro Side)',
   STANTON1_LEO: 'Everus Harbor',
   STANTON_1_LEO: 'Everus Harbor',
   STANTON2_LEO: 'Seraphim Station',
@@ -90,6 +96,10 @@ const CONTRACT_LOCATION_HINTS: Array<{ token: string; location: string; system?:
   { token: 'toruin', location: 'Ruin Station', system: 'Pyro' },
   { token: 'fromruin', location: 'Ruin Station', system: 'Pyro' },
   { token: 'ruinstation', location: 'Ruin Station', system: 'Pyro' },
+  { token: 'ratsnest', location: "Rat's Nest", system: 'Pyro' },
+  { token: 'ratnest', location: "Rat's Nest", system: 'Pyro' },
+  { token: 'pyro5l5', location: "Rat's Nest", system: 'Pyro' },
+  { token: 'stantongateway', location: 'Stanton Gateway (Pyro Side)', system: 'Pyro' },
   { token: 'orbituary', location: 'Orbituary', system: 'Pyro' },
   { token: 'obituary', location: 'Orbituary', system: 'Pyro' },
   { token: 'checkmate', location: 'Checkmate Station', system: 'Pyro' },
@@ -143,7 +153,7 @@ export function splitGameLogRecords(rawChunk: string): string[] {
 
 export function resolveGameLogLocation(rawText: string): string | null {
   if (!rawText) return null;
-  const trimmed = rawText.trim();
+  const trimmed = rawText.replace(/[‘’`]/g, "'").trim();
   if (!trimmed) return null;
 
   const upperCode = trimmed.toUpperCase().replace(/\s+/g, '_');
@@ -272,20 +282,12 @@ function parseContractKeyMetadata(
     if (dCount > 0) mission.dropoffCountHint = Math.max(mission.dropoffCountHint || 0, dCount);
   }
 
-  // StationToRuin style hints
+  // StationToRuin style hints — stored as low-priority fallback so explicit titles/objectives always win
   const collapsed = contractKey.toLowerCase().replace(/[^a-z0-9]/g, '');
-  if (collapsed.includes('toruin') && mission.destinations.length === 0) {
-    mission.destinations.push({
-      location: 'Ruin Station',
-      commodity: mission.commodity,
-      fromGameLog: true,
-    });
-  } else if (collapsed.includes('fromruin') && mission.pickups.length === 0) {
-    mission.pickups.push({
-      location: 'Ruin Station',
-      commodity: mission.commodity,
-      fromGameLog: true,
-    });
+  if (collapsed.includes('toruin') && !mission.contractKeyDestinationHint) {
+    mission.contractKeyDestinationHint = 'Ruin Station';
+  } else if (collapsed.includes('fromruin') && !mission.contractKeyOriginHint) {
+    mission.contractKeyOriginHint = 'Ruin Station';
   }
 }
 
@@ -440,7 +442,7 @@ export function ingestGameLogChunk(
 
     // 9. HUD Notifications (Jurisdiction, Contract Accepted, Deliver/Collect SCU Objectives, Contract Finished)
     if (record.includes('<SHUDEvent_OnNotification>')) {
-      const notifText = record.match(/Added notification "([^"]+)"/)?.[1] || '';
+      const notifText = (record.match(/Added notification "([^"]+)"/)?.[1] || '').replace(/[‘’`]/g, "'");
       const mId = record.match(/MissionId:\s*\[([^\]]+)\]/i)?.[1];
       const objId = record.match(/ObjectiveId:\s*\[([^\]]*)\]/i)?.[1];
 
@@ -598,18 +600,31 @@ export function extractHaulingDraftsFromContext(
         ? pickupSCU
         : undefined;
 
+    const resolvedPickups: GameLogStopHint[] =
+      m.pickups.length > 0
+        ? [...m.pickups]
+        : m.contractKeyOriginHint
+        ? [{ location: m.contractKeyOriginHint, commodity: m.commodity, fromGameLog: true }]
+        : [];
+    const resolvedDestinations: GameLogStopHint[] =
+      m.destinations.length > 0
+        ? [...m.destinations]
+        : m.contractKeyDestinationHint
+        ? [{ location: m.contractKeyDestinationHint, commodity: m.commodity, fromGameLog: true }]
+        : [];
+
     const pickupCountHint = Math.max(
       m.pickupCountHint || 0,
       m.pickupObjectiveIds.size,
-      m.pickups.length
+      resolvedPickups.length
     );
     const dropoffCountHint = Math.max(
       m.dropoffCountHint || 0,
       m.dropoffObjectiveIds.size,
-      m.destinations.length
+      resolvedDestinations.length
     );
 
-    const paddedPickups: GameLogStopHint[] = [...m.pickups];
+    const paddedPickups: GameLogStopHint[] = [...resolvedPickups];
     while (paddedPickups.length < Math.max(1, pickupCountHint)) {
       paddedPickups.push({
         location: '',
@@ -618,7 +633,7 @@ export function extractHaulingDraftsFromContext(
       });
     }
 
-    const paddedDestinations: GameLogStopHint[] = [...m.destinations];
+    const paddedDestinations: GameLogStopHint[] = [...resolvedDestinations];
     while (paddedDestinations.length < Math.max(1, dropoffCountHint)) {
       paddedDestinations.push({
         location: '',

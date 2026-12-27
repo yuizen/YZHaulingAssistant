@@ -1902,12 +1902,23 @@ export const LOCATIONS_LIST: LocationEntry[] = [
 ];
 
 // Pre-indexed location lookup table for O(1) access in NavMap & HaulingView
+const normalizeLocationText = (val: string): string =>
+  val.toLowerCase().replace(/[‘’`]/g, "'").trim();
+
+const compactLocationKey = (val: string): string =>
+  normalizeLocationText(val).replace(/[^a-z0-9]+/g, '');
+
 const LOCATION_EXACT_INDEX = new Map<string, LocationEntry>();
+const LOCATION_COMPACT_INDEX = new Map<string, LocationEntry>();
 const LOCATION_LOWER_LIST: { lower: string; entry: LocationEntry }[] = [];
 for (const entry of LOCATIONS_LIST) {
-  const lower = entry.name.toLowerCase().trim();
+  const lower = normalizeLocationText(entry.name);
   if (!LOCATION_EXACT_INDEX.has(lower)) {
     LOCATION_EXACT_INDEX.set(lower, entry);
+  }
+  const compact = compactLocationKey(entry.name);
+  if (compact && !LOCATION_COMPACT_INDEX.has(compact)) {
+    LOCATION_COMPACT_INDEX.set(compact, entry);
   }
   LOCATION_LOWER_LIST.push({ lower, entry });
 }
@@ -1916,9 +1927,16 @@ const LOCATION_FUZZY_CACHE = new Map<string, LocationEntry | null>();
 
 export function findLocationEntry(locationName: string): LocationEntry | undefined {
   if (!locationName) return undefined;
-  const lower = locationName.toLowerCase().trim();
+  const lower = normalizeLocationText(locationName);
+  if (!lower) return undefined;
   const exact = LOCATION_EXACT_INDEX.get(lower);
   if (exact) return exact;
+
+  const compact = compactLocationKey(locationName);
+  if (compact) {
+    const compactMatch = LOCATION_COMPACT_INDEX.get(compact);
+    if (compactMatch) return compactMatch;
+  }
 
   if (LOCATION_FUZZY_CACHE.has(lower)) {
     return LOCATION_FUZZY_CACHE.get(lower) || undefined;

@@ -17,12 +17,45 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: 'v1.9.23',
+    date: 'Release 1.9.23',
+    title: 'Fix Stale Ruin Station Destination & Add Contract Mismatch Guard',
+    summary:
+      'Fixed stale Bridge contract titles sticking across contract switches, normalized curly/missing apostrophes for Rat\'s Nest, prevented false Game.log ToRuin hints from overriding real destinations, and added a clear mismatch warning with one-click screenshot switching.',
+    isLatest: true,
+    entries: [
+      {
+        category: 'fix',
+        title: 'Replace Tracked Contract When Title or ID Changes',
+        description:
+          'Updated Bridge sticky-merge logic so a changed contract title or ID replaces the previous tracked contract even when revision stays 0, preventing old Ruin Station titles from sticking.',
+      },
+      {
+        category: 'fix',
+        title: 'Prevent False Game.log ToRuin Destination Hints',
+        description:
+          'Stored contractKey ToRuin/FromRuin hints strictly as fallbacks and added Rat\'s Nest (RR_P5_L5) and Stanton Gateway mappings so explicit titles and objectives always win.',
+      },
+      {
+        category: 'fix',
+        title: 'Curly & Missing Apostrophe Location Matching',
+        description:
+          'Normalized smart quotes and added compact apostrophe-free lookup in findLocationEntry and Bridge parsers so "Rat’s Nest" and "Rats Nest" resolve reliably to "Rat\'s Nest".',
+      },
+      {
+        category: 'ui',
+        title: 'Tracked Title Preview & Bridge-vs-OCR Mismatch Guard',
+        description:
+          'Displayed the active tracked contract title inside the Bridge preview box and flagged destination conflicts with a one-click "Use Screenshot Contract" button.',
+      },
+    ],
+  },
+  {
     version: 'v1.9.22',
     date: 'Release 1.9.22',
     title: 'OCR Paste Preserves Bridge & Game.log Priority',
     summary:
       'Fixed a stale Ctrl+V paste closure in Add Contract so pasted screenshots always preserve live Bridge telemetry and Game.log names/fields and only fill missing information from OCR.',
-    isLatest: true,
     entries: [
       {
         category: 'fix',
