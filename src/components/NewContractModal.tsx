@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { HaulingContract, CargoPayload, LocationStop, ShipPreset, SystemName, GameLogDraft, GameLogOcrMergeSummary, TelemetryTrackedContract } from '../types';
+import { HaulingContract, CargoPayload, LocationStop, ShipPreset, SystemName, GameLogDraft, ContractFusionSummary, TelemetryTrackedContract } from '../types';
 import { COMMODITIES_LIST, LOCATIONS_LIST, getCargoElevatorType, getCargoElevatorLabel, getCargoElevatorTooltip, findLocationEntry } from '../data/commoditiesData';
 import { getShipHaulingCapacity, getShipVaultCapacity, getShipManualOnlyCapacity } from '../data/shipsData';
 import { calculateContainerBreakdown } from '../utils/cargoMath';
-import { findMatchingGameLogDraft, mergeOcrWithGameLog } from '../utils/gameLogParser';
-import { X, Camera, Upload, Plus, Trash2, Check, Search, Sparkles, MapPin, Divide, Lock, Unlock, FileText, AlertTriangle, ChevronDown, ChevronUp, Radio } from 'lucide-react';
+import { findMatchingGameLogDraft } from '../utils/gameLogParser';
+import { fuseInitialContractForm, fuseOcrWithSources, matchBridgeToGameLogDraft } from '../utils/contractFusion';
+import { X, Camera, Upload, Plus, Trash2, Check, Search, Sparkles, MapPin, Divide, Lock, Unlock, FileText, AlertTriangle, ChevronDown, ChevronUp, Radio, PlugZap } from 'lucide-react';
 
 interface NewContractModalProps {
   isOpen: boolean;
@@ -14,6 +15,7 @@ interface NewContractModalProps {
   gameLogDraft?: GameLogDraft | null;
   availableGameLogDrafts?: GameLogDraft[];
   telemetryContract?: TelemetryTrackedContract | null;
+  bridgeSystem?: SystemName;
   selectedShip?: ShipPreset;
   existingContracts?: HaulingContract[];
 }
@@ -33,6 +35,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
   gameLogDraft,
   availableGameLogDrafts,
   telemetryContract,
+  bridgeSystem,
   selectedShip,
   existingContracts,
 }) => {
@@ -84,7 +87,9 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
   const [showRawOcr, setShowRawOcr] = useState(false);
   const [isDragActive, setIsDragActive] = useState(false);
   const [activeGameLogDraft, setActiveGameLogDraft] = useState<GameLogDraft | null>(null);
-  const [gameLogMergeSummary, setGameLogMergeSummary] = useState<GameLogOcrMergeSummary | null>(null);
+  const [fusionSummary, setFusionSummary] = useState<ContractFusionSummary | null>(null);
+  const [matchedTelemetryId, setMatchedTelemetryId] = useState<string | undefined>(undefined);
+  const [fusedEndsAtUnixMs, setFusedEndsAtUnixMs] = useState<number | undefined>(undefined);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const modalContentRef = useRef<HTMLDivElement>(null);
 
@@ -178,54 +183,44 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
       );
       setSameCommodityForAll(!hasDifferent);
       setActiveGameLogDraft(null);
-      setGameLogMergeSummary(null);
-    } else if (gameLogDraft) {
-      // Pre-fill from Telemetry / Game.log accepted mission while leaving missing fields open for user/OCR
-      const draftCommodity = gameLogDraft.commodity || 'Carbon';
-      const ts = Date.now();
-      setName(telemetryContract?.title || gameLogDraft.name || '');
-      setPayout('');
-      setMaxBox(8);
-      setCommodity(draftCommodity);
-      setSameCommodityForAll(true);
-      setTotalSCUInput(gameLogDraft.totalSCU && gameLogDraft.totalSCU > 0 ? gameLogDraft.totalSCU : '');
-
-      const initPickups: TempLocationSlot[] =
-        gameLogDraft.pickups && gameLogDraft.pickups.length > 0
-          ? gameLogDraft.pickups.map((p, idx) => ({
-              id: `pickup-${idx}-${ts}`,
-              location: p.location || '',
-              scu: p.scu && p.scu > 0 ? p.scu : ('' as const),
-              commodity: p.commodity || draftCommodity,
-            }))
-          : [{ id: `pickup-${ts}`, location: '', scu: '', commodity: draftCommodity }];
-
-      const initDests: TempLocationSlot[] =
-        gameLogDraft.destinations && gameLogDraft.destinations.length > 0
-          ? gameLogDraft.destinations.map((d, idx) => ({
-              id: `dest-${idx}-${ts}`,
-              location: d.location || '',
-              scu: d.scu && d.scu > 0 ? d.scu : ('' as const),
-              commodity: d.commodity || draftCommodity,
-            }))
-          : [{ id: `dest-${ts}`, location: '', scu: '', commodity: draftCommodity }];
-
-      setPickups(initPickups);
-      setDestinations(initDests);
-      setActiveGameLogDraft(gameLogDraft);
-      setGameLogMergeSummary(null);
+      setFusionSummary(null);
+      setMatchedTelemetryId(contractToEdit.telemetryContractId);
+      setFusedEndsAtUnixMs(contractToEdit.endsAtUnixMs ?? undefined);
     } else {
-      // Empty fresh contract form (seed title from live tracked telemetry contract if present)
-      setName(telemetryContract?.title || '');
+      // Unified fusion across Bridge telemetry, Game.log drafts, or clean manual form
+      const fused = fuseInitialContractForm({
+        bridgeContract: telemetryContract,
+        bridgeSystem,
+        gameLogDraft,
+        availableGameLogDrafts,
+      });
+      const ts = Date.now();
+      setName(fused.name);
       setPayout('');
       setMaxBox(8);
-      setCommodity('Carbon');
+      setCommodity(fused.commodity);
       setSameCommodityForAll(true);
-      setTotalSCUInput('');
-      setPickups([{ id: `pickup-${Date.now()}`, location: '', scu: '', commodity: 'Carbon' }]);
-      setDestinations([{ id: `dest-${Date.now()}`, location: '', scu: '', commodity: 'Carbon' }]);
-      setActiveGameLogDraft(null);
-      setGameLogMergeSummary(null);
+      setTotalSCUInput(fused.totalSCU);
+      setPickups(
+        fused.pickups.map((p, idx) => ({
+          id: `pickup-${idx}-${ts}`,
+          location: p.location,
+          scu: p.scu,
+          commodity: p.commodity,
+        }))
+      );
+      setDestinations(
+        fused.destinations.map((d, idx) => ({
+          id: `dest-${idx}-${ts}`,
+          location: d.location,
+          scu: d.scu,
+          commodity: d.commodity,
+        }))
+      );
+      setActiveGameLogDraft(fused.matchedGameLogDraft);
+      setFusionSummary(fused.fusionSummary);
+      setMatchedTelemetryId(fused.telemetryContractId);
+      setFusedEndsAtUnixMs(fused.endsAtUnixMs);
     }
     setOcrLog(null);
     setOcrConfidence(null);
@@ -236,7 +231,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
     setIsCommodityDropdownOpen(false);
     setActiveCommodityDropdown(null);
     setActiveLocationDropdown(null);
-  }, [contractToEdit, gameLogDraft, telemetryContract, isOpen]);
+  }, [contractToEdit, gameLogDraft, availableGameLogDrafts, telemetryContract, bridgeSystem, isOpen]);
 
   // Global paste handler (Ctrl+V) when modal is open
   useEffect(() => {
@@ -284,29 +279,35 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
         setOcrLog(status);
       });
 
+      const draftsPool = availableGameLogDrafts || [];
       const matchedDraft =
         activeGameLogDraft ||
-        (availableGameLogDrafts && availableGameLogDrafts.length > 0
-          ? findMatchingGameLogDraft(parsed, availableGameLogDrafts)
-          : null);
+        (draftsPool.length > 0 ? findMatchingGameLogDraft(parsed, draftsPool) : null) ||
+        matchBridgeToGameLogDraft(telemetryContract, draftsPool);
 
-      if (matchedDraft) {
-        const merged = mergeOcrWithGameLog(parsed, matchedDraft);
-        setActiveGameLogDraft(matchedDraft);
-        setGameLogMergeSummary(merged.mergeSummary || null);
-        applyScannedContractData(merged);
+      const { merged, fusionSummary: nextSummary } = fuseOcrWithSources({
+        ocr: parsed,
+        bridgeContract: telemetryContract,
+        gameLogDraft: matchedDraft,
+      });
 
-        const scuLabel = merged.totalSCU > 0 ? `${merged.totalSCU} SCU` : 'SCU unverified';
-        const payoutLabel = merged.payout > 0 ? `${merged.payout.toLocaleString()} aUEC` : 'payout unverified';
-        setOcrLog(`OCR Cross-Checked w/ Game.log: ${merged.name} (${scuLabel} · ${payoutLabel})`);
-      } else {
-        setGameLogMergeSummary(null);
-        applyScannedContractData(parsed);
+      setActiveGameLogDraft(matchedDraft);
+      setFusionSummary(nextSummary);
+      if (telemetryContract?.contractId) setMatchedTelemetryId(telemetryContract.contractId);
+      if (telemetryContract?.endsAtUnixMs) setFusedEndsAtUnixMs(telemetryContract.endsAtUnixMs);
+      applyScannedContractData(merged);
 
-        const scuLabel = parsed.totalSCU > 0 ? `${parsed.totalSCU} SCU` : 'SCU unverified';
-        const payoutLabel = parsed.payout > 0 ? `${parsed.payout.toLocaleString()} aUEC` : 'payout unverified';
-        setOcrLog(`Local OCR Complete: ${parsed.name} (${scuLabel} · ${payoutLabel})`);
-      }
+      const scuLabel = merged.totalSCU > 0 ? `${merged.totalSCU} SCU` : 'SCU unverified';
+      const payoutLabel = merged.payout > 0 ? `${merged.payout.toLocaleString()} aUEC` : 'payout unverified';
+      const modeLabel =
+        nextSummary.mode === 'both'
+          ? 'Bridge + Game.log + OCR'
+          : nextSummary.mode === 'bridge'
+          ? 'Bridge + OCR'
+          : nextSummary.mode === 'gamelog'
+          ? 'Game.log + OCR'
+          : 'Local OCR Complete';
+      setOcrLog(`${modeLabel}: ${merged.name} (${scuLabel} · ${payoutLabel})`);
 
       setIsScanning(false);
       setOcrProgress(100);
@@ -699,8 +700,8 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
       createdAt: contractToEdit ? contractToEdit.createdAt : new Date().toISOString(),
       gameLogMissionId: contractToEdit?.gameLogMissionId || activeGameLogDraft?.missionId,
       gameLogContractKey: contractToEdit?.gameLogContractKey || activeGameLogDraft?.contractKey,
-      telemetryContractId: contractToEdit?.telemetryContractId || telemetryContract?.contractId,
-      endsAtUnixMs: contractToEdit?.endsAtUnixMs ?? telemetryContract?.endsAtUnixMs ?? undefined,
+      telemetryContractId: contractToEdit?.telemetryContractId || matchedTelemetryId || telemetryContract?.contractId,
+      endsAtUnixMs: contractToEdit?.endsAtUnixMs ?? fusedEndsAtUnixMs ?? telemetryContract?.endsAtUnixMs ?? undefined,
     };
 
     onSubmit(newContract);
@@ -734,43 +735,64 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
         </div>
 
         <form onSubmit={handleFormSubmit} className="space-y-4 mt-4">
-          {/* Active Game.log Pre-Fill & Cross-Check Banner */}
-          {activeGameLogDraft && (
-            <div className="p-3 rounded-xl bg-emerald-950/30 border border-emerald-500/40 text-xs font-mono space-y-1.5">
+          {/* Unified Bridge / Game.log / OCR Fusion Banner */}
+          {(activeGameLogDraft || (fusionSummary && fusionSummary.mode !== 'ocr')) && (
+            <div className={`p-3 rounded-xl border text-xs font-mono space-y-1.5 ${
+              fusionSummary?.mode === 'both'
+                ? 'bg-cyan-950/30 border-cyan-500/45'
+                : fusionSummary?.mode === 'bridge'
+                ? 'bg-teal-950/30 border-teal-500/40'
+                : 'bg-emerald-950/30 border-emerald-500/40'
+            }`}>
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="text-emerald-300 font-bold flex items-center gap-1.5">
-                  <Radio className="w-3.5 h-3.5 text-emerald-400" />
+                <span className={`font-bold flex items-center gap-1.5 ${
+                  fusionSummary?.mode === 'both'
+                    ? 'text-cyan-300'
+                    : fusionSummary?.mode === 'bridge'
+                    ? 'text-teal-300'
+                    : 'text-emerald-300'
+                }`}>
+                  {fusionSummary?.mode === 'bridge' ? (
+                    <PlugZap className="w-3.5 h-3.5 text-teal-400" />
+                  ) : (
+                    <Radio className="w-3.5 h-3.5 text-emerald-400" />
+                  )}
                   <span>
-                    {gameLogMergeSummary
-                      ? 'CROSS-CHECKED WITH GAME.LOG (GAME.LOG DATA PRESERVED)'
-                      : 'PRE-FILLED FROM GAME.LOG — FILL MISSING PAYOUT / STOPS OR SCAN OCR'}
+                    {fusionSummary?.mode === 'both'
+                      ? 'BRIDGE + GAME.LOG FUSED (BRIDGE > LOG > OCR)'
+                      : fusionSummary?.mode === 'bridge'
+                      ? 'PRE-FILLED FROM BRIDGE TELEMETRY'
+                      : 'PRE-FILLED FROM GAME.LOG'}
                   </span>
                 </span>
-                {activeGameLogDraft.system && (
-                  <span className="text-[10px] px-2 py-0.5 rounded bg-[#081320] border border-emerald-500/30 text-amber-300">
-                    {activeGameLogDraft.system}
+                {(bridgeSystem || activeGameLogDraft?.system) && (
+                  <span className="text-[10px] px-2 py-0.5 rounded bg-[#081320] border border-cyan-500/30 text-amber-300">
+                    {bridgeSystem || activeGameLogDraft?.system}
                   </span>
                 )}
               </div>
 
-              {gameLogMergeSummary ? (
-                <div className="text-[11px] text-slate-300 space-y-0.5">
-                  {gameLogMergeSummary.keptFromGameLog.length > 0 && (
-                    <div>
-                      <span className="text-emerald-300 font-semibold">Kept from Game.log:</span>{' '}
-                      {gameLogMergeSummary.keptFromGameLog.join(' · ')}
-                    </div>
+              {fusionSummary && (fusionSummary.keptFromBridge.length > 0 || fusionSummary.keptFromGameLog.length > 0 || fusionSummary.filledFromOcr.length > 0) ? (
+                <div className="flex flex-wrap gap-1.5 text-[10px]">
+                  {fusionSummary.keptFromBridge.length > 0 && (
+                    <span className="px-2 py-0.5 rounded bg-teal-950/70 border border-teal-500/40 text-teal-200">
+                      <strong className="text-teal-300">Bridge:</strong> {fusionSummary.keptFromBridge.join(' · ')}
+                    </span>
                   )}
-                  {gameLogMergeSummary.filledFromOcr.length > 0 && (
-                    <div>
-                      <span className="text-teal-300 font-semibold">Filled from OCR:</span>{' '}
-                      {gameLogMergeSummary.filledFromOcr.join(' · ')}
-                    </div>
+                  {fusionSummary.keptFromGameLog.length > 0 && (
+                    <span className="px-2 py-0.5 rounded bg-emerald-950/70 border border-emerald-500/40 text-emerald-200">
+                      <strong className="text-emerald-300">Game.log:</strong> {fusionSummary.keptFromGameLog.join(' · ')}
+                    </span>
+                  )}
+                  {fusionSummary.filledFromOcr.length > 0 && (
+                    <span className="px-2 py-0.5 rounded bg-sky-950/70 border border-sky-500/40 text-sky-200">
+                      <strong className="text-sky-300">OCR:</strong> {fusionSummary.filledFromOcr.join(' · ')}
+                    </span>
                   )}
                 </div>
               ) : (
                 <div className="text-[11px] text-slate-400">
-                  Tip: Paste (<strong className="text-slate-200">Ctrl+V</strong>) or upload a contract screenshot below—locked Game.log title, SCU, commodity &amp; destination stay intact while OCR fills payout, crate cap &amp; pickup splits.
+                  Tip: Paste (<strong className="text-slate-200">Ctrl+V</strong>) or upload a contract screenshot below—live source fields stay locked while OCR fills missing payout, crate cap &amp; pickup splits.
                 </div>
               )}
             </div>

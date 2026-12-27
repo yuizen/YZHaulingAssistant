@@ -117,6 +117,8 @@ export default function App() {
     connectLiveLog,
     loadSnapshotFile,
     disconnectLog,
+    ingestBridgeLogChunk,
+    clearBridgeLog,
     dismissPrompt: dismissGameLogPrompt,
     dismissAllPrompts: dismissAllGameLogPrompts,
     markDraftAdded: markGameLogDraftAdded,
@@ -235,7 +237,20 @@ export default function App() {
     onShipDetected: (shipId) => {
       handleSelectShipId(shipId);
     },
+    onGameLogChunk: ingestBridgeLogChunk,
+    onBridgeDisconnect: clearBridgeLog,
   });
+
+  const activeSyncMode: 'both' | 'bridge' | 'gamelog' | 'manual' = useMemo(() => {
+    const bridgeLive =
+      bridgeState.status === 'connected' && bridgeState.bridgeConnectedToGame;
+    const logLive =
+      gameLogTelemetry.status === 'live' || gameLogTelemetry.status === 'snapshot';
+    if (bridgeLive && logLive) return 'both';
+    if (bridgeLive) return 'bridge';
+    if (logLive) return 'gamelog';
+    return 'manual';
+  }, [bridgeState.status, bridgeState.bridgeConnectedToGame, gameLogTelemetry.status]);
 
   // Sync to local storage
   useEffect(() => {
@@ -647,6 +662,7 @@ export default function App() {
               onDismissAllGameLogDrafts={dismissAllGameLogPrompts}
               telemetryBridgeState={bridgeState}
               onOpenTelemetryBridgeModal={() => setIsTelemetryBridgeModalOpen(true)}
+              activeSyncMode={activeSyncMode}
               selectedShip={selectedShip}
               communityCount={communityCount}
             />
@@ -708,6 +724,7 @@ export default function App() {
             gameLogDraft={activeGameLogDraft}
             availableGameLogDrafts={availableGameLogDrafts}
             telemetryContract={bridgeState.trackedContract}
+            bridgeSystem={bridgeState.currentSystem}
             selectedShip={selectedShip}
             existingContracts={contracts}
           />

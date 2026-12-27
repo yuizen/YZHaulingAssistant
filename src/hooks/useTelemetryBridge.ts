@@ -1,6 +1,7 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import {
   CalibratedLegRecord,
+  GameLogBridgeChunk,
   ShowLocationCoord,
   SystemName,
   TelemetryBridgeState,
@@ -55,6 +56,8 @@ export interface UseTelemetryBridgeOptions {
   onLocationUpdate?: (locationName: string, system?: SystemName) => void;
   onShowLocationUpdate?: (coord: ShowLocationCoord) => void;
   onShipDetected?: (shipId: string) => void;
+  onGameLogChunk?: (chunk: GameLogBridgeChunk) => void;
+  onBridgeDisconnect?: () => void;
 }
 
 export function useTelemetryBridge(options: UseTelemetryBridgeOptions = {}) {
@@ -154,6 +157,26 @@ export function useTelemetryBridge(options: UseTelemetryBridgeOptions = {}) {
 
       ws.onmessage = (event) => {
         if (typeof event.data !== 'string') return;
+        // Intercept raw Game.log frames before telemetry snapshot validation
+        try {
+          const maybeLog = JSON.parse(event.data);
+          if (maybeLog && typeof maybeLog === 'object' && maybeLog.protocolVersion === 1 && maybeLog.type === 'gameLog') {
+            optionsRef.current.onGameLogChunk?.({
+              fileName: typeof maybeLog.fileName === 'string' ? maybeLog.fileName : undefined,
+              fileSizeBytes: typeof maybeLog.fileSizeBytes === 'number' ? maybeLog.fileSizeBytes : undefined,
+              reset: Boolean(maybeLog.reset),
+              text: typeof maybeLog.text === 'string' ? maybeLog.text : '',
+            });
+            setState((prev) => ({
+              ...prev,
+              status: 'connected',
+              lastMessageAt: new Date().toISOString(),
+            }));
+            return;
+          }
+        } catch {
+          return;
+        }
         const snap = parseTelemetrySnapshot(event.data);
         if (!snap) return;
 
@@ -282,6 +305,7 @@ export function useTelemetryBridge(options: UseTelemetryBridgeOptions = {}) {
     sessionUecStartRef.current = undefined;
     lastLocationRef.current = undefined;
     lastShipIdRef.current = undefined;
+    optionsRef.current.onBridgeDisconnect?.();
     setState((prev) => ({
       status: 'off',
       url: urlRef.current,

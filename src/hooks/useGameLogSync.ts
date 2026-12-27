@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
-import { GameLogDraft, GameLogTelemetryState, HaulingContract } from '../types';
+import { GameLogBridgeChunk, GameLogDraft, GameLogTelemetryState, HaulingContract } from '../types';
 import {
   createGameLogParseContext,
   extractHaulingDraftsFromContext,
@@ -59,6 +59,8 @@ export function useGameLogSync(existingContracts: HaulingContract[]) {
   const lastOffsetRef = useRef<number>(0);
   const pollTimerRef = useRef<number | null>(null);
   const isPollingRef = useRef<boolean>(false);
+  const bridgeInitializedRef = useRef<boolean>(false);
+  const sourceRef = useRef<'browser' | 'snapshot' | 'bridge' | undefined>(undefined);
 
   const stopPolling = useCallback(() => {
     if (pollTimerRef.current !== null) {
@@ -72,11 +74,74 @@ export function useGameLogSync(existingContracts: HaulingContract[]) {
     stopPolling();
     fileHandleRef.current = null;
     lastOffsetRef.current = 0;
+    bridgeInitializedRef.current = false;
+    sourceRef.current = undefined;
     contextRef.current = createGameLogParseContext('off');
     setTelemetry({ status: 'off' });
     setAllDrafts([]);
     setPromptQueueIds([]);
   }, [stopPolling]);
+
+  const clearBridgeLog = useCallback(() => {
+    if (sourceRef.current !== 'bridge') return;
+    bridgeInitializedRef.current = false;
+    sourceRef.current = undefined;
+    contextRef.current = createGameLogParseContext('off');
+    setTelemetry({ status: 'off' });
+    setAllDrafts([]);
+    setPromptQueueIds([]);
+  }, []);
+
+  const ingestBridgeLogChunk = useCallback(
+    (chunk: GameLogBridgeChunk) => {
+      if (!chunk || (typeof chunk.text !== 'string' && !chunk.reset)) return;
+      stopPolling();
+      fileHandleRef.current = null;
+
+      const isFirstBridgeChunk = sourceRef.current !== 'bridge' || !bridgeInitializedRef.current;
+      if (isFirstBridgeChunk || chunk.reset) {
+        contextRef.current = createGameLogParseContext('live');
+        sourceRef.current = 'bridge';
+        bridgeInitializedRef.current = true;
+      }
+
+      if (chunk.fileName) contextRef.current.telemetry.fileName = chunk.fileName;
+      if (typeof chunk.fileSizeBytes === 'number') {
+        contextRef.current.telemetry.fileSizeBytes = chunk.fileSizeBytes;
+      }
+
+      const { newlyAcceptedMissionIds } = chunk.text
+        ? ingestGameLogChunk(contextRef.current, chunk.text)
+        : { newlyAcceptedMissionIds: [] as string[] };
+      const updatedDrafts = extractHaulingDraftsFromContext(contextRef.current);
+
+      setAllDrafts(updatedDrafts);
+      setTelemetry({
+        ...contextRef.current.telemetry,
+        status: 'live',
+        source: 'bridge',
+        fileName: chunk.fileName || contextRef.current.telemetry.fileName || 'Game.log',
+        fileSizeBytes: chunk.fileSizeBytes ?? contextRef.current.telemetry.fileSizeBytes,
+      });
+
+      if (newlyAcceptedMissionIds.length > 0) {
+        const nowMs = Date.now();
+        const toQueue = isFirstBridgeChunk
+          ? newlyAcceptedMissionIds.filter((id) => {
+              const d = updatedDrafts.find((item) => item.missionId === id);
+              if (!d) return false;
+              const ts = new Date(d.detectedAt).getTime();
+              return Number.isFinite(ts) && nowMs - ts <= INITIAL_RECENCY_WINDOW_MS;
+            })
+          : newlyAcceptedMissionIds;
+
+        if (toQueue.length > 0) {
+          setPromptQueueIds((prev) => Array.from(new Set([...prev, ...toQueue])));
+        }
+      }
+    },
+    [stopPolling]
+  );
 
   const pollConnectedFile = useCallback(async () => {
     const handle = fileHandleRef.current;
@@ -106,6 +171,7 @@ export function useGameLogSync(existingContracts: HaulingContract[]) {
         setTelemetry({
           ...contextRef.current.telemetry,
           status: 'live',
+          source: 'browser',
           fileName: file.name,
           fileSizeBytes: file.size,
         });
@@ -205,9 +271,11 @@ export function useGameLogSync(existingContracts: HaulingContract[]) {
       contextRef.current = freshCtx;
       fileHandleRef.current = handle;
       lastOffsetRef.current = file.size;
+      sourceRef.current = 'browser';
+      bridgeInitializedRef.current = false;
 
       setAllDrafts(initialDrafts);
-      setTelemetry({ ...freshCtx.telemetry, status: 'live' });
+      setTelemetry({ ...freshCtx.telemetry, status: 'live', source: 'browser' });
       if (recentAccepted.length > 0) {
         setPromptQueueIds((prev) => Array.from(new Set([...prev, ...recentAccepted])));
       }
@@ -265,8 +333,10 @@ export function useGameLogSync(existingContracts: HaulingContract[]) {
         const drafts = extractHaulingDraftsFromContext(freshCtx);
 
         contextRef.current = freshCtx;
+        sourceRef.current = 'snapshot';
+        bridgeInitializedRef.current = false;
         setAllDrafts(drafts);
-        setTelemetry({ ...freshCtx.telemetry, status: 'snapshot' });
+        setTelemetry({ ...freshCtx.telemetry, status: 'snapshot', source: 'snapshot' });
 
         if (newlyAcceptedMissionIds.length > 0) {
           setPromptQueueIds((prev) =>
@@ -348,6 +418,8 @@ export function useGameLogSync(existingContracts: HaulingContract[]) {
     pendingPromptDrafts,
     connectLiveLog,
     loadSnapshotFile,
+    ingestBridgeLogChunk,
+    clearBridgeLog,
     disconnectLog,
     dismissPrompt,
     dismissAllPrompts,

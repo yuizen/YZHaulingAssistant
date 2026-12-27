@@ -62,3 +62,34 @@ Every field except `protocolVersion` and `bridgeConnectedToGame` is optional:
 | `quantumTravel.etaSeconds` | `vehicle.state.quantum_travel.eta_seconds` | Seconds remaining |
 | `trackedContract` | `actor.state.tracked_contract` | Cache `details` on bridge side—game only sends `details` once per `revision` |
 | `showLocation` | Optional clipboard watcher for `/showlocation` | App also accepts manual paste with no bridge |
+
+## Live `Game.log` Forwarding Frame (`type: "gameLog"`)
+The same WebSocket can optionally forward raw Star Citizen `Game.log` text chunks alongside gRPC telemetry frames. **All regex parsing stays inside the web app** (`src/utils/gameLogParser.ts`)—your desktop bridge only tails and forwards UTF-8 text.
+
+```json
+{
+  "protocolVersion": 1,
+  "type": "gameLog",
+  "fileName": "Game.log",
+  "fileSizeBytes": 1843210,
+  "reset": true,
+  "text": "<2026-12-27T...> [Notice] <MissionManager> ..."
+}
+```
+
+| Field | Required | Notes |
+| --- | --- | --- |
+| `protocolVersion` | Yes | Must be `1` |
+| `type` | Yes | Literal `"gameLog"` (intercepted before telemetry snapshot parsing) |
+| `fileName` | No | Displayed in the `Game.log` modal (defaults to `"Game.log"`) |
+| `fileSizeBytes` | No | Used to detect log truncation/game restarts |
+| `reset` | No | Set `true` on initial connect tail (recommend last **256 KB**) or after file rotation/truncation; omit or `false` on incremental appends |
+| `text` | Yes | Raw UTF-8 log slice (recommend max **128 KB** per WebSocket frame) |
+
+## Contract Data Fusion Priority
+When multiple data sources are active in the web app:
+- **Both Bridge + `Game.log` ON**: `Bridge > Game.log > OCR > Manual` (only matching contracts are fused; payout & max crate size still come from OCR/manual).
+- **Bridge ONLY**: Uses live `trackedContract`, `location`, `ship`, `quantumTravel`, `uecBalance`, and `showLocation` + OCR/manual.
+- **`Game.log` ONLY** (browser file picker, snapshot, or bridge-forwarded `type: "gameLog"`): Uses `Game.log` + OCR/manual.
+- **Neither ON**: 100% manual entry + local OCR + optional `/showlocation` paste.
+

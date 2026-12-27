@@ -80,6 +80,7 @@ interface HaulingViewProps {
   onDismissAllGameLogDrafts?: () => void;
   telemetryBridgeState?: TelemetryBridgeState;
   onOpenTelemetryBridgeModal?: () => void;
+  activeSyncMode?: 'both' | 'bridge' | 'gamelog' | 'manual';
   selectedShip?: ShipPreset;
   communityCount: number;
 }
@@ -111,6 +112,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
   onDismissAllGameLogDrafts,
   telemetryBridgeState,
   onOpenTelemetryBridgeModal,
+  activeSyncMode,
   selectedShip,
 }) => {
   const [subTab, setSubTab] = useState<'contracts' | 'locations' | 'calculator' | 'history'>('contracts');
@@ -403,7 +405,11 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
             <button
               type="button"
               onClick={onOpenGameLogModal}
-              title="Optional Star Citizen Game.log live contract sync"
+              title={
+                gameLogTelemetry?.source === 'bridge'
+                  ? 'Receiving live Game.log chunks via Desktop Telemetry Bridge'
+                  : 'Optional Star Citizen Game.log live contract sync'
+              }
               className={`px-3 py-2 rounded-xl border font-mono text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
                 gameLogTelemetry?.status === 'live'
                   ? 'bg-emerald-950/50 hover:bg-emerald-950/80 border-emerald-500/50 text-emerald-300'
@@ -423,7 +429,9 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
               />
               <span className="hidden sm:inline">
                 {gameLogTelemetry?.status === 'live'
-                  ? 'Game.log LIVE'
+                  ? gameLogTelemetry.source === 'bridge'
+                    ? 'Game.log (Bridge)'
+                    : 'Game.log LIVE'
                   : gameLogTelemetry?.status === 'snapshot'
                   ? 'Game.log SNAPSHOT'
                   : 'Game.log'}
@@ -436,9 +444,15 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
             <button
               type="button"
               onClick={onOpenTelemetryBridgeModal}
-              title="Optional Star Citizen 5.0 Desktop Telemetry Bridge"
+              title={
+                activeSyncMode === 'both'
+                  ? 'Bridge telemetry + Game.log fused (priority: Bridge > Game.log > OCR > Manual)'
+                  : 'Optional Star Citizen 5.0 Desktop Telemetry Bridge'
+              }
               className={`px-3 py-2 rounded-xl border font-mono text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
-                telemetryBridgeState?.status === 'connected'
+                activeSyncMode === 'both'
+                  ? 'bg-cyan-950/60 hover:bg-cyan-950/90 border-cyan-500/55 text-cyan-200'
+                  : telemetryBridgeState?.status === 'connected'
                   ? 'bg-teal-950/60 hover:bg-teal-950/90 border-teal-500/50 text-teal-300'
                   : telemetryBridgeState?.status === 'reconnecting' || telemetryBridgeState?.status === 'connecting'
                   ? 'bg-amber-950/50 hover:bg-amber-950/80 border-amber-500/40 text-amber-300'
@@ -447,7 +461,9 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
             >
               <PlugZap
                 className={`w-3.5 h-3.5 ${
-                  telemetryBridgeState?.status === 'connected'
+                  activeSyncMode === 'both'
+                    ? 'text-cyan-300'
+                    : telemetryBridgeState?.status === 'connected'
                     ? 'text-teal-400'
                     : telemetryBridgeState?.status === 'reconnecting' || telemetryBridgeState?.status === 'connecting'
                     ? 'text-amber-400 animate-pulse'
@@ -457,7 +473,9 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
               <span className="hidden sm:inline">
                 {telemetryBridgeState?.status === 'connected'
                   ? telemetryBridgeState.sessionUecDelta !== undefined && telemetryBridgeState.sessionUecDelta !== 0
-                    ? `Bridge (${telemetryBridgeState.sessionUecDelta >= 0 ? '+' : ''}${telemetryBridgeState.sessionUecDelta.toLocaleString()})`
+                    ? `${activeSyncMode === 'both' ? 'Bridge + Log' : 'Bridge'} (${telemetryBridgeState.sessionUecDelta >= 0 ? '+' : ''}${telemetryBridgeState.sessionUecDelta.toLocaleString()})`
+                    : activeSyncMode === 'both'
+                    ? 'Bridge + Log'
                     : 'Bridge LIVE'
                   : telemetryBridgeState?.status === 'reconnecting'
                   ? 'Bridge...'

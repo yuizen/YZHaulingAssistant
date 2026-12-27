@@ -90,6 +90,7 @@ export type GameLogSyncStatus =
 
 export interface GameLogTelemetryState {
   status: GameLogSyncStatus;
+  source?: 'browser' | 'snapshot' | 'bridge';
   fileName?: string;
   fileSizeBytes?: number;
   lastUpdatedAt?: string;
@@ -103,10 +104,26 @@ export interface GameLogTelemetryState {
   errorMessage?: string;
 }
 
+export interface GameLogBridgeChunk {
+  fileName?: string;
+  fileSizeBytes?: number;
+  reset?: boolean;
+  text: string;
+}
+
 export interface GameLogOcrMergeSummary {
   keptFromGameLog: string[];
   filledFromOcr: string[];
   matchedMissionId: string;
+}
+
+export interface ContractFusionSummary {
+  mode: 'both' | 'bridge' | 'gamelog' | 'ocr';
+  keptFromBridge: string[];
+  keptFromGameLog: string[];
+  filledFromOcr: string[];
+  matchedMissionId?: string;
+  matchedTelemetryId?: string;
 }
 
 export type RouteOptimizationMode = 'density' | 'shortest' | 'internal_first';
