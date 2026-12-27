@@ -17,12 +17,33 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: 'v1.9.22',
+    date: 'Release 1.9.22',
+    title: 'OCR Paste Preserves Bridge & Game.log Priority',
+    summary:
+      'Fixed a stale Ctrl+V paste closure in Add Contract so pasted screenshots always preserve live Bridge telemetry and Game.log names/fields and only fill missing information from OCR.',
+    isLatest: true,
+    entries: [
+      {
+        category: 'fix',
+        title: 'Live Ref For Ctrl+V Screenshot Paste',
+        description:
+          'Routed global paste events through a live ref so OCR always merges against current Bridge trackedContract, Game.log draft, and manual edits instead of mount-time null values.',
+      },
+      {
+        category: 'improvement',
+        title: 'Strict Bridge > Game.log > Existing > OCR Field Preservation',
+        description:
+          'Prevented OCR scans from overwriting existing non-empty contract titles, commodities, total SCU, or manual/Bridge payouts, and accurately tagged payout source (Bridge / OCR / Manual).',
+      },
+    ],
+  },
+  {
     version: 'v1.9.21',
     date: 'Release 1.9.21',
     title: 'Full Bridge Fusion, Editable Form Guard & Clean Placeholders',
     summary:
       'Extracted all available Bridge trackedContract fields (giver, system, title-inferred stops, objective progress, contract ID, deadline, and optional future payout), locked Add Contract edits against live telemetry ticks, replaced misleading numeric placeholders, and tightened OCR reward filtering.',
-    isLatest: true,
     entries: [
       {
         category: 'fix',

@@ -264,7 +264,36 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, contractToEdit?.id, gameLogDraft?.missionId]);
 
-  // Global paste handler (Ctrl+V) when modal is open
+  // Always-fresh ref so Ctrl+V paste and async Tesseract completion never read stale closures
+  const handleImageProcessRef = useRef<((imageSource: File | string, sampleVariant?: 'multi-pickup' | 'multi-dropoff') => Promise<void>) | null>(null);
+  const liveCtxRef = useRef({
+    telemetryContract,
+    activeGameLogDraft,
+    gameLogDraft,
+    availableGameLogDrafts,
+    name,
+    payout,
+    payoutSource,
+    commodity,
+    totalSCUInput,
+    pickups,
+    destinations,
+  });
+  liveCtxRef.current = {
+    telemetryContract,
+    activeGameLogDraft,
+    gameLogDraft,
+    availableGameLogDrafts,
+    name,
+    payout,
+    payoutSource,
+    commodity,
+    totalSCUInput,
+    pickups,
+    destinations,
+  };
+
+  // Global paste handler (Ctrl+V) when modal is open — always calls latest handler via ref
   useEffect(() => {
     if (!isOpen) return;
 
@@ -276,7 +305,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
         if (items[i].type.indexOf('image') !== -1) {
           const blob = items[i].getAsFile();
           if (blob) {
-            handleImageProcess(blob);
+            void handleImageProcessRef.current?.(blob);
             break;
           }
         }
@@ -289,7 +318,6 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
 
   // Client-Side OCR Execution using in-browser local Tesseract.js Worker
   const handleImageProcess = async (imageSource: File | string, sampleVariant?: 'multi-pickup' | 'multi-dropoff') => {
-    const manualPayoutBackup = payoutSource === 'manual' && typeof payout === 'number' && payout > 0 ? payout : null;
     setIsScanning(true);
     setOcrProgress(5);
     setOcrConfidence(null);
@@ -305,44 +333,93 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
         setOcrLog(status);
       });
 
-      const draftsPool = availableGameLogDrafts || [];
+      // Read FRESH live state AFTER async OCR finishes so nothing is ever stale
+      const ctx = liveCtxRef.current;
+      const draftsPool = ctx.availableGameLogDrafts || [];
+      const liveBridge = ctx.telemetryContract;
       const matchedDraft =
-        activeGameLogDraft ||
-        (draftsPool.length > 0 ? findMatchingGameLogDraft(parsed, draftsPool) : null) ||
-        matchBridgeToGameLogDraft(telemetryContract, draftsPool);
+        ctx.activeGameLogDraft ||
+        ctx.gameLogDraft ||
+        matchBridgeToGameLogDraft(liveBridge, draftsPool) ||
+        (draftsPool.length > 0 ? findMatchingGameLogDraft(parsed, draftsPool) : null);
 
       const { merged, fusionSummary: nextSummary } = fuseOcrWithSources({
         ocr: parsed,
-        bridgeContract: telemetryContract,
+        bridgeContract: liveBridge,
         gameLogDraft: matchedDraft,
       });
 
+      const hasBridgeOrLog = Boolean(
+        (liveBridge && (liveBridge.title || liveBridge.currentObjectiveText || liveBridge.giverName || liveBridge.contractId)) ||
+          matchedDraft
+      );
+
+      // Enforce strict priority: Bridge > Game.log > Existing non-empty form value > OCR
+      const hasExistingName = ctx.name.trim().length > 0;
+      const finalName =
+        (liveBridge?.title && liveBridge.title.trim()) || (matchedDraft?.name && matchedDraft.name.trim())
+          ? merged.name
+          : hasExistingName
+          ? ctx.name
+          : merged.name;
+
+      const hasBridgePayout = Boolean(liveBridge?.payout && liveBridge.payout > 0);
+      const hasManualPayout = ctx.payoutSource === 'manual' && typeof ctx.payout === 'number' && ctx.payout > 0;
+      const finalPayout = hasBridgePayout
+        ? liveBridge!.payout!
+        : hasManualPayout
+        ? (ctx.payout as number)
+        : merged.payout;
+      const nextPayoutSource: 'bridge' | 'manual' | 'ocr' | null = hasBridgePayout
+        ? 'bridge'
+        : hasManualPayout
+        ? 'manual'
+        : finalPayout > 0
+        ? 'ocr'
+        : null;
+
+      // Preserve existing user-entered total SCU when neither Bridge nor Game.log supplied one
+      const finalTotalSCU =
+        merged.totalSCU > 0
+          ? merged.totalSCU
+          : typeof ctx.totalSCUInput === 'number' && ctx.totalSCUInput > 0
+          ? ctx.totalSCUInput
+          : 0;
+
+      // Update fusion chips if an existing non-empty name was kept over OCR
+      const finalSummary =
+        !hasBridgeOrLog && hasExistingName
+          ? {
+              ...nextSummary,
+              filledFromOcr: nextSummary.filledFromOcr.filter((item) => item !== 'Title'),
+            }
+          : nextSummary;
+
       setActiveGameLogDraft(matchedDraft);
-      setFusionSummary(nextSummary);
-      if (telemetryContract?.contractId) setMatchedTelemetryId(telemetryContract.contractId);
-      if (telemetryContract?.endsAtUnixMs) setFusedEndsAtUnixMs(telemetryContract.endsAtUnixMs);
+      setFusionSummary(finalSummary);
+      if (liveBridge?.contractId) setMatchedTelemetryId(liveBridge.contractId);
+      if (liveBridge?.giverName) setFusedGiverName(liveBridge.giverName);
+      if (liveBridge?.endsAtUnixMs) setFusedEndsAtUnixMs(liveBridge.endsAtUnixMs);
+
       applyScannedContractData({
         ...merged,
-        payout: manualPayoutBackup !== null ? manualPayoutBackup : merged.payout,
+        name: finalName,
+        payout: finalPayout,
+        totalSCU: finalTotalSCU,
       });
-      if (manualPayoutBackup !== null) {
-        setPayoutSource('manual');
-      } else {
-        setPayoutSource(merged.payout > 0 ? 'ocr' : null);
-      }
+      setPayoutSource(nextPayoutSource);
 
-      const effectivePayout = manualPayoutBackup !== null ? manualPayoutBackup : merged.payout;
-      const scuLabel = merged.totalSCU > 0 ? `${merged.totalSCU} SCU` : 'SCU unverified';
-      const payoutLabel = effectivePayout > 0 ? `${effectivePayout.toLocaleString()} aUEC` : 'payout unverified';
+      const scuLabel = finalTotalSCU > 0 ? `${finalTotalSCU} SCU` : 'SCU unverified';
+      const payoutLabel = finalPayout > 0 ? `${finalPayout.toLocaleString()} aUEC` : 'payout unverified';
       const modeLabel =
-        nextSummary.mode === 'both'
+        finalSummary.mode === 'both'
           ? 'Bridge + Game.log + OCR'
-          : nextSummary.mode === 'bridge'
+          : finalSummary.mode === 'bridge'
           ? 'Bridge + OCR'
-          : nextSummary.mode === 'gamelog'
+          : finalSummary.mode === 'gamelog'
           ? 'Game.log + OCR'
           : 'Local OCR Complete';
-      setOcrLog(`${modeLabel}: ${merged.name} (${scuLabel} · ${payoutLabel})`);
+      setOcrLog(`${modeLabel}: ${finalName} (${scuLabel} · ${payoutLabel})`);
 
       setIsScanning(false);
       setOcrProgress(100);
@@ -364,6 +441,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
       }
     }
   };
+  handleImageProcessRef.current = handleImageProcess;
 
   const runFallbackOcr = (sampleVariant?: 'multi-pickup' | 'multi-dropoff') => {
     setOcrProgress(40);
