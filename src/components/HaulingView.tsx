@@ -559,21 +559,32 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
         </div>
       </div>
 
-      {/* Detected Game.log Contract Prompt Banner */}
+      {/* Detected Game.log / Bridge Contract Prompt Banner */}
       {pendingGameLogDrafts && pendingGameLogDrafts.length > 0 && onAcceptGameLogDraft && (() => {
         const latestDraft = pendingGameLogDrafts[0];
+        const liveTC = telemetryBridgeState?.trackedContract;
+        const hasBridgeTC = Boolean(liveTC && (liveTC.title || liveTC.currentObjectiveText));
         const destSummary = latestDraft.destinations
           .filter((d) => d.location)
           .map((d) => d.location)
           .join(', ');
         return (
-          <div className="px-4 py-3 rounded-2xl bg-[#091820] border border-teal-500/50 shadow-lg font-mono text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className={`px-4 py-3 rounded-2xl border shadow-lg font-mono text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+            hasBridgeTC
+              ? 'bg-[#081924] border-cyan-500/55'
+              : 'bg-[#091820] border-teal-500/50'
+          }`}>
             <div className="space-y-0.5 min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <Radio className="w-4 h-4 text-emerald-400 animate-pulse shrink-0" />
-                <span className="text-emerald-300 font-bold uppercase tracking-wider text-[11px]">
-                  Contract Accepted in Game.log
+                <Radio className={`w-4 h-4 animate-pulse shrink-0 ${hasBridgeTC ? 'text-cyan-400' : 'text-emerald-400'}`} />
+                <span className={`font-bold uppercase tracking-wider text-[11px] ${hasBridgeTC ? 'text-cyan-300' : 'text-emerald-300'}`}>
+                  {hasBridgeTC ? 'Bridge + Game.log Contract Ready' : 'Contract Accepted in Game.log'}
                 </span>
+                {liveTC?.giverName && (
+                  <span className="text-[10px] px-2 py-0.5 rounded bg-[#0c212c] border border-cyan-500/30 text-teal-200">
+                    {liveTC.giverName}
+                  </span>
+                )}
                 {pendingGameLogDrafts.length > 1 && (
                   <span className="text-[10px] px-2 py-0.5 rounded bg-[#0c212c] border border-teal-500/30 text-teal-300">
                     +{pendingGameLogDrafts.length - 1} more queued
@@ -581,14 +592,19 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                 )}
               </div>
               <div className="text-white font-semibold truncate">
-                {latestDraft.name}
+                {liveTC?.title || latestDraft.name}
               </div>
               <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-x-2">
                 {latestDraft.system && <span className="text-amber-300">{latestDraft.system}</span>}
                 {latestDraft.commodity && <span className="text-teal-300">{latestDraft.commodity}</span>}
                 {latestDraft.totalSCU ? <span>{latestDraft.totalSCU} SCU</span> : <span>SCU unconfirmed</span>}
                 {destSummary && <span>→ {destSummary}</span>}
-                <span className="text-slate-500">· Add to manifest &amp; fill missing payout/splits?</span>
+                {typeof liveTC?.objectivesTotal === 'number' && liveTC.objectivesTotal > 0 && (
+                  <span className="text-cyan-300">
+                    Obj {liveTC.objectivesCompleted ?? 0}/{liveTC.objectivesTotal}
+                  </span>
+                )}
+                <span className="text-slate-500">· Add to manifest &amp; enter payout/splits?</span>
               </div>
             </div>
 

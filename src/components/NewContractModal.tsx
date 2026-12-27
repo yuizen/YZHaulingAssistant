@@ -5,7 +5,7 @@ import { getShipHaulingCapacity, getShipVaultCapacity, getShipManualOnlyCapacity
 import { calculateContainerBreakdown } from '../utils/cargoMath';
 import { findMatchingGameLogDraft } from '../utils/gameLogParser';
 import { fuseInitialContractForm, fuseOcrWithSources, matchBridgeToGameLogDraft } from '../utils/contractFusion';
-import { X, Camera, Upload, Plus, Trash2, Check, Search, Sparkles, MapPin, Divide, Lock, Unlock, FileText, AlertTriangle, ChevronDown, ChevronUp, Radio, PlugZap } from 'lucide-react';
+import { X, Camera, Upload, Plus, Trash2, Check, Search, Sparkles, MapPin, Divide, Lock, Unlock, FileText, AlertTriangle, ChevronDown, ChevronUp, Radio, PlugZap, RefreshCw } from 'lucide-react';
 
 interface NewContractModalProps {
   isOpen: boolean;
@@ -90,6 +90,8 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
   const [fusionSummary, setFusionSummary] = useState<ContractFusionSummary | null>(null);
   const [matchedTelemetryId, setMatchedTelemetryId] = useState<string | undefined>(undefined);
   const [fusedEndsAtUnixMs, setFusedEndsAtUnixMs] = useState<number | undefined>(undefined);
+  const [payoutSource, setPayoutSource] = useState<'manual' | 'ocr' | null>(null);
+  const initSessionKeyRef = useRef<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const modalContentRef = useRef<HTMLDivElement>(null);
 
@@ -131,11 +133,68 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
     return () => document.removeEventListener('pointerdown', handlePointerDown);
   }, [isOpen]);
 
-  // Initialize or reset form
+  // Helper to apply unified Bridge + Game.log fusion on open or explicit user Re-sync
+  const applyLiveFusionToForm = (preserveUserPayout: boolean) => {
+    const fused = fuseInitialContractForm({
+      bridgeContract: telemetryContract,
+      bridgeSystem,
+      gameLogDraft,
+      availableGameLogDrafts,
+    });
+    const ts = Date.now();
+    setName(fused.name);
+    if (!preserveUserPayout) {
+      setPayout('');
+      setPayoutSource(null);
+    }
+    setMaxBox(8);
+    setCommodity(fused.commodity);
+    setSameCommodityForAll(true);
+    setTotalSCUInput(fused.totalSCU);
+    setPickups(
+      fused.pickups.map((p, idx) => ({
+        id: `pickup-${idx}-${ts}`,
+        location: p.location,
+        scu: p.scu,
+        commodity: p.commodity,
+      }))
+    );
+    setDestinations(
+      fused.destinations.map((d, idx) => ({
+        id: `dest-${idx}-${ts}`,
+        location: d.location,
+        scu: d.scu,
+        commodity: d.commodity,
+      }))
+    );
+    setActiveGameLogDraft(fused.matchedGameLogDraft);
+    setFusionSummary(fused.fusionSummary);
+    setMatchedTelemetryId(fused.telemetryContractId);
+    setFusedEndsAtUnixMs(fused.endsAtUnixMs);
+  };
+
+  // Initialize form ONCE per open session — never reset while typing when live telemetry ticks arrive
   useEffect(() => {
+    if (!isOpen) {
+      initSessionKeyRef.current = null;
+      return;
+    }
+
+    const sessionKey = contractToEdit
+      ? `edit:${contractToEdit.id}`
+      : gameLogDraft
+      ? `draft:${gameLogDraft.missionId}`
+      : 'new';
+
+    if (initSessionKeyRef.current === sessionKey) {
+      return;
+    }
+    initSessionKeyRef.current = sessionKey;
+
     if (contractToEdit) {
       setName(contractToEdit.name);
       setPayout(contractToEdit.payout);
+      setPayoutSource('manual');
       setMaxBox(contractToEdit.maxBox);
 
       const firstPayload = contractToEdit.payloads[0];
@@ -187,40 +246,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
       setMatchedTelemetryId(contractToEdit.telemetryContractId);
       setFusedEndsAtUnixMs(contractToEdit.endsAtUnixMs ?? undefined);
     } else {
-      // Unified fusion across Bridge telemetry, Game.log drafts, or clean manual form
-      const fused = fuseInitialContractForm({
-        bridgeContract: telemetryContract,
-        bridgeSystem,
-        gameLogDraft,
-        availableGameLogDrafts,
-      });
-      const ts = Date.now();
-      setName(fused.name);
-      setPayout('');
-      setMaxBox(8);
-      setCommodity(fused.commodity);
-      setSameCommodityForAll(true);
-      setTotalSCUInput(fused.totalSCU);
-      setPickups(
-        fused.pickups.map((p, idx) => ({
-          id: `pickup-${idx}-${ts}`,
-          location: p.location,
-          scu: p.scu,
-          commodity: p.commodity,
-        }))
-      );
-      setDestinations(
-        fused.destinations.map((d, idx) => ({
-          id: `dest-${idx}-${ts}`,
-          location: d.location,
-          scu: d.scu,
-          commodity: d.commodity,
-        }))
-      );
-      setActiveGameLogDraft(fused.matchedGameLogDraft);
-      setFusionSummary(fused.fusionSummary);
-      setMatchedTelemetryId(fused.telemetryContractId);
-      setFusedEndsAtUnixMs(fused.endsAtUnixMs);
+      applyLiveFusionToForm(false);
     }
     setOcrLog(null);
     setOcrConfidence(null);
@@ -231,7 +257,9 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
     setIsCommodityDropdownOpen(false);
     setActiveCommodityDropdown(null);
     setActiveLocationDropdown(null);
-  }, [contractToEdit, gameLogDraft, availableGameLogDrafts, telemetryContract, bridgeSystem, isOpen]);
+    // Intentionally exclude live telemetryContract/availableGameLogDrafts/bridgeSystem so 1-2Hz ticks never overwrite user edits
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, contractToEdit?.id, gameLogDraft?.missionId]);
 
   // Global paste handler (Ctrl+V) when modal is open
   useEffect(() => {
@@ -258,12 +286,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
 
   // Client-Side OCR Execution using in-browser local Tesseract.js Worker
   const handleImageProcess = async (imageSource: File | string, sampleVariant?: 'multi-pickup' | 'multi-dropoff') => {
-    setName('');
-    setPayout('');
-    setTotalSCUInput('');
-    setCommodity('');
-    setPickups([]);
-    setDestinations([]);
+    const manualPayoutBackup = payoutSource === 'manual' && typeof payout === 'number' && payout > 0 ? payout : null;
     setIsScanning(true);
     setOcrProgress(5);
     setOcrConfidence(null);
@@ -295,10 +318,19 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
       setFusionSummary(nextSummary);
       if (telemetryContract?.contractId) setMatchedTelemetryId(telemetryContract.contractId);
       if (telemetryContract?.endsAtUnixMs) setFusedEndsAtUnixMs(telemetryContract.endsAtUnixMs);
-      applyScannedContractData(merged);
+      applyScannedContractData({
+        ...merged,
+        payout: manualPayoutBackup !== null ? manualPayoutBackup : merged.payout,
+      });
+      if (manualPayoutBackup !== null) {
+        setPayoutSource('manual');
+      } else {
+        setPayoutSource(merged.payout > 0 ? 'ocr' : null);
+      }
 
+      const effectivePayout = manualPayoutBackup !== null ? manualPayoutBackup : merged.payout;
       const scuLabel = merged.totalSCU > 0 ? `${merged.totalSCU} SCU` : 'SCU unverified';
-      const payoutLabel = merged.payout > 0 ? `${merged.payout.toLocaleString()} aUEC` : 'payout unverified';
+      const payoutLabel = effectivePayout > 0 ? `${effectivePayout.toLocaleString()} aUEC` : 'payout unverified';
       const modeLabel =
         nextSummary.mode === 'both'
           ? 'Bridge + Game.log + OCR'
@@ -325,9 +357,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
         setOcrWarnings([
           'Failed to scan image. Try cropping closer to the mobiGlas contract window or paste a sharper screenshot.',
         ]);
-        setOcrLog('Scan failed — verify image format or enter contract fields manually.');
-        setPickups([{ id: `pickup-1-${Date.now()}`, location: '', scu: '', commodity: 'Carbon' }]);
-        setDestinations([{ id: `dest-1-${Date.now()}`, location: '', scu: '', commodity: 'Carbon' }]);
+        setOcrLog('Scan failed — existing form fields kept intact.');
       }
     }
   };
@@ -736,7 +766,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
 
         <form onSubmit={handleFormSubmit} className="space-y-4 mt-4">
           {/* Unified Bridge / Game.log / OCR Fusion Banner */}
-          {(activeGameLogDraft || (fusionSummary && fusionSummary.mode !== 'ocr')) && (
+          {(activeGameLogDraft || telemetryContract || (fusionSummary && fusionSummary.mode !== 'ocr')) && (
             <div className={`p-3 rounded-xl border text-xs font-mono space-y-1.5 ${
               fusionSummary?.mode === 'both'
                 ? 'bg-cyan-950/30 border-cyan-500/45'
@@ -762,15 +792,57 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                       ? 'BRIDGE + GAME.LOG FUSED (BRIDGE > LOG > OCR)'
                       : fusionSummary?.mode === 'bridge'
                       ? 'PRE-FILLED FROM BRIDGE TELEMETRY'
-                      : 'PRE-FILLED FROM GAME.LOG'}
+                      : fusionSummary?.mode === 'gamelog'
+                      ? 'PRE-FILLED FROM GAME.LOG'
+                      : 'LIVE BRIDGE TELEMETRY AVAILABLE'}
                   </span>
                 </span>
-                {(bridgeSystem || activeGameLogDraft?.system) && (
-                  <span className="text-[10px] px-2 py-0.5 rounded bg-[#081320] border border-cyan-500/30 text-amber-300">
-                    {bridgeSystem || activeGameLogDraft?.system}
-                  </span>
-                )}
+                <div className="flex items-center gap-1.5">
+                  {(bridgeSystem || activeGameLogDraft?.system) && (
+                    <span className="text-[10px] px-2 py-0.5 rounded bg-[#081320] border border-cyan-500/30 text-amber-300">
+                      {bridgeSystem || activeGameLogDraft?.system}
+                    </span>
+                  )}
+                  {!contractToEdit && (
+                    <button
+                      type="button"
+                      onClick={() => applyLiveFusionToForm(payoutSource === 'manual')}
+                      title="Pull latest Bridge telemetry & Game.log details without losing manual payout"
+                      className="text-[10px] px-2 py-0.5 rounded bg-[#0c1a2e] hover:bg-[#142a47] border border-teal-500/40 text-teal-200 flex items-center gap-1 cursor-pointer transition-colors"
+                    >
+                      <RefreshCw className="w-2.5 h-2.5" />
+                      <span>Re-sync Live</span>
+                    </button>
+                  )}
+                </div>
               </div>
+
+              {telemetryContract && (telemetryContract.giverName || telemetryContract.currentObjectiveText || telemetryContract.objectivesTotal) && (
+                <div className="text-[10px] text-slate-300 bg-[#060d18]/70 border border-teal-500/25 rounded-lg px-2.5 py-1.5 space-y-0.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-teal-300 font-semibold truncate">
+                      {telemetryContract.giverName || 'Tracked Contract'}
+                    </span>
+                    <span className="flex items-center gap-2 text-slate-400">
+                      {typeof telemetryContract.objectivesTotal === 'number' && telemetryContract.objectivesTotal > 0 && (
+                        <span>
+                          Obj {telemetryContract.objectivesCompleted ?? 0}/{telemetryContract.objectivesTotal}
+                        </span>
+                      )}
+                      {telemetryContract.endsAtUnixMs && telemetryContract.endsAtUnixMs > Date.now() && (
+                        <span className="text-amber-300">
+                          {Math.max(1, Math.round((telemetryContract.endsAtUnixMs - Date.now()) / 60000))}m left
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                  {telemetryContract.currentObjectiveText && (
+                    <div className="text-slate-400 truncate" title={telemetryContract.currentObjectiveText}>
+                      {telemetryContract.currentObjectiveText}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {fusionSummary && (fusionSummary.keptFromBridge.length > 0 || fusionSummary.keptFromGameLog.length > 0 || fusionSummary.filledFromOcr.length > 0) ? (
                 <div className="flex flex-wrap gap-1.5 text-[10px]">
@@ -792,7 +864,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                 </div>
               ) : (
                 <div className="text-[11px] text-slate-400">
-                  Tip: Paste (<strong className="text-slate-200">Ctrl+V</strong>) or upload a contract screenshot below—live source fields stay locked while OCR fills missing payout, crate cap &amp; pickup splits.
+                  Tip: Live ticks won&apos;t overwrite your edits while this modal is open. Use <strong className="text-teal-300">Re-sync Live</strong> or scan a screenshot for missing payout/splits.
                 </div>
               )}
             </div>
@@ -816,18 +888,52 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-[11px] font-mono tracking-wider text-teal-400/90 uppercase mb-1.5 flex items-center gap-1">
-                <span className="w-1 h-2.5 bg-teal-400 inline-block rounded-xs"></span>
-                Payout (aUEC)
-              </label>
-              <input
-                type="number"
-                value={payout}
-                onChange={(e) => setPayout(e.target.value === '' ? '' : Number(e.target.value))}
-                className="w-full bg-[#070c16] border border-[#1e314f] focus:border-teal-400 rounded-lg px-3 py-2 text-sm text-[#f6b245] font-mono font-bold focus:outline-none focus:ring-1 focus:ring-teal-400/40"
-                placeholder="745250"
-                required
-              />
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-[11px] font-mono tracking-wider text-teal-400/90 uppercase flex items-center gap-1">
+                  <span className="w-1 h-2.5 bg-teal-400 inline-block rounded-xs"></span>
+                  Payout (aUEC)
+                </label>
+                {payoutSource && (
+                  <span
+                    className={`text-[9px] font-mono px-1.5 py-0.2 rounded border uppercase ${
+                      payoutSource === 'ocr'
+                        ? 'text-sky-300 bg-sky-950/60 border-sky-500/40'
+                        : 'text-emerald-300 bg-emerald-950/60 border-emerald-500/40'
+                    }`}
+                  >
+                    {payoutSource === 'ocr' ? 'OCR' : 'Manual'}
+                  </span>
+                )}
+              </div>
+              <div className="relative">
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={payout}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setPayout(v === '' ? '' : Number(v));
+                    setPayoutSource(v === '' ? null : 'manual');
+                  }}
+                  className="w-full bg-[#070c16] border border-[#1e314f] focus:border-teal-400 rounded-lg pl-3 pr-8 py-2 text-sm text-[#f6b245] font-mono font-bold focus:outline-none focus:ring-1 focus:ring-teal-400/40"
+                  placeholder="745250"
+                  required
+                />
+                {payout !== '' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPayout('');
+                      setPayoutSource(null);
+                    }}
+                    title="Clear payout"
+                    className="absolute right-2 top-2 p-0.5 rounded text-slate-500 hover:text-white hover:bg-[#1a2c47] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
 
             <div>

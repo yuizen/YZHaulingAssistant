@@ -232,24 +232,60 @@ export function useTelemetryBridge(options: UseTelemetryBridgeOptions = {}) {
           uecDelta = snap.uecBalance - sessionUecStartRef.current;
         }
 
-        setState((prev) => ({
-          ...prev,
-          status: 'connected',
-          bridgeConnectedToGame: snap.bridgeConnectedToGame,
-          lastMessageAt: new Date().toISOString(),
-          errorMessage: undefined,
-          currentSystem: mappedLoc.system ?? prev.currentSystem,
-          currentLocation: mappedLoc.name ?? prev.currentLocation,
-          activeShipId: matchedShipId ?? prev.activeShipId,
-          activeShipName: snap.ship?.name ?? prev.activeShipName,
-          uecBalance: snap.uecBalance ?? prev.uecBalance,
-          sessionUecStart: sessionUecStartRef.current,
-          sessionUecDelta: uecDelta ?? prev.sessionUecDelta,
-          quantumTravel: snap.quantumTravel !== undefined ? snap.quantumTravel : prev.quantumTravel,
-          trackedContract:
-            snap.trackedContract !== undefined ? snap.trackedContract : prev.trackedContract,
-          showLocation: resolvedShowLoc ?? prev.showLocation,
-        }));
+        setState((prev) => {
+          let nextTracked = prev.trackedContract;
+          if (snap.trackedContract === null) {
+            nextTracked = null;
+          } else if (snap.trackedContract !== undefined) {
+            const incoming = snap.trackedContract;
+            const prevTC = prev.trackedContract;
+            const sameContract =
+              prevTC &&
+              (!incoming.contractId || !prevTC.contractId || incoming.contractId === prevTC.contractId) &&
+              incoming.revision === prevTC.revision;
+            const merged = sameContract
+              ? {
+                  revision: incoming.revision,
+                  contractId: incoming.contractId ?? prevTC.contractId,
+                  title: incoming.title ?? prevTC.title,
+                  giverName: incoming.giverName ?? prevTC.giverName,
+                  currentObjectiveText: incoming.currentObjectiveText ?? prevTC.currentObjectiveText,
+                  objectivesCompleted: incoming.objectivesCompleted ?? prevTC.objectivesCompleted,
+                  objectivesTotal: incoming.objectivesTotal ?? prevTC.objectivesTotal,
+                  endsAtUnixMs: incoming.endsAtUnixMs ?? prevTC.endsAtUnixMs ?? null,
+                }
+              : incoming;
+            const isIdentical =
+              prevTC &&
+              prevTC.revision === merged.revision &&
+              prevTC.contractId === merged.contractId &&
+              prevTC.title === merged.title &&
+              prevTC.giverName === merged.giverName &&
+              prevTC.currentObjectiveText === merged.currentObjectiveText &&
+              prevTC.objectivesCompleted === merged.objectivesCompleted &&
+              prevTC.objectivesTotal === merged.objectivesTotal &&
+              prevTC.endsAtUnixMs === merged.endsAtUnixMs;
+            nextTracked = isIdentical ? prevTC : merged;
+          }
+
+          return {
+            ...prev,
+            status: 'connected',
+            bridgeConnectedToGame: snap.bridgeConnectedToGame,
+            lastMessageAt: new Date().toISOString(),
+            errorMessage: undefined,
+            currentSystem: mappedLoc.system ?? prev.currentSystem,
+            currentLocation: mappedLoc.name ?? prev.currentLocation,
+            activeShipId: matchedShipId ?? prev.activeShipId,
+            activeShipName: snap.ship?.name ?? prev.activeShipName,
+            uecBalance: snap.uecBalance ?? prev.uecBalance,
+            sessionUecStart: sessionUecStartRef.current,
+            sessionUecDelta: uecDelta ?? prev.sessionUecDelta,
+            quantumTravel: snap.quantumTravel !== undefined ? snap.quantumTravel : prev.quantumTravel,
+            trackedContract: nextTracked,
+            showLocation: resolvedShowLoc ?? prev.showLocation,
+          };
+        });
       };
 
       ws.onerror = () => {

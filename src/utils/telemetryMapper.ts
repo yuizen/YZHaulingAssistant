@@ -50,95 +50,100 @@ export function parseTelemetrySnapshot(raw: string): HaulingTelemetrySnapshot | 
       snap.ship = null;
     }
 
-    if (typeof obj.uecBalance === 'number' && Number.isFinite(obj.uecBalance)) {
-      snap.uecBalance = obj.uecBalance;
+    const rawUec = obj.uecBalance ?? obj.uec_balance;
+    if (typeof rawUec === 'number' && Number.isFinite(rawUec)) {
+      snap.uecBalance = rawUec;
     }
 
-    if (obj.quantumTravel && typeof obj.quantumTravel === 'object') {
-      const qtState = typeof obj.quantumTravel.state === 'string'
-        ? obj.quantumTravel.state.toUpperCase()
+    const rawQt = obj.quantumTravel ?? obj.quantum_travel;
+    if (rawQt && typeof rawQt === 'object') {
+      const qtState = typeof rawQt.state === 'string'
+        ? rawQt.state.toUpperCase().replace(/^QUANTUM_TRAVEL_STATE_/, '')
         : 'UNSPECIFIED';
+      const rawDest = rawQt.destinationName ?? rawQt.destination_name ?? rawQt.destination?.display_name ?? rawQt.destination?.displayName;
+      const rawDistM = rawQt.remainingDistanceM ?? rawQt.remaining_distance_m;
+      const rawEta = rawQt.etaSeconds ?? rawQt.eta_seconds;
       snap.quantumTravel = {
         state: (VALID_QT_STATES.has(qtState) ? qtState : 'UNSPECIFIED') as NonNullable<
           HaulingTelemetrySnapshot['quantumTravel']
         >['state'],
-        destinationName:
-          typeof obj.quantumTravel.destinationName === 'string'
-            ? obj.quantumTravel.destinationName
-            : undefined,
+        destinationName: typeof rawDest === 'string' ? rawDest : undefined,
         remainingDistanceM:
-          typeof obj.quantumTravel.remainingDistanceM === 'number' &&
-          Number.isFinite(obj.quantumTravel.remainingDistanceM)
-            ? obj.quantumTravel.remainingDistanceM
-            : undefined,
+          typeof rawDistM === 'number' && Number.isFinite(rawDistM) ? rawDistM : undefined,
         etaSeconds:
-          typeof obj.quantumTravel.etaSeconds === 'number' &&
-          Number.isFinite(obj.quantumTravel.etaSeconds)
-            ? obj.quantumTravel.etaSeconds
-            : undefined,
+          typeof rawEta === 'number' && Number.isFinite(rawEta) ? rawEta : undefined,
       };
-    } else if (obj.quantumTravel === null) {
+    } else if (rawQt === null) {
       snap.quantumTravel = null;
     }
 
-    if (obj.trackedContract && typeof obj.trackedContract === 'object') {
+    const rawContract = obj.trackedContract ?? obj.tracked_contract;
+    if (rawContract && typeof rawContract === 'object') {
+      const details = rawContract.details && typeof rawContract.details === 'object' ? rawContract.details : null;
+      const curObj =
+        rawContract.currentObjective && typeof rawContract.currentObjective === 'object'
+          ? rawContract.currentObjective
+          : rawContract.current_objective && typeof rawContract.current_objective === 'object'
+          ? rawContract.current_objective
+          : null;
+      const cId = rawContract.contractId ?? rawContract.contract_id ?? details?.contract_id ?? details?.contractId;
+      const cTitle = rawContract.title ?? details?.title;
+      const cGiver = rawContract.giverName ?? rawContract.giver_name ?? details?.giver_name ?? details?.giverName;
+      const cObjText =
+        rawContract.currentObjectiveText ??
+        rawContract.current_objective_text ??
+        curObj?.text ??
+        curObj?.display_text;
+      const cCompleted =
+        rawContract.objectivesCompleted ??
+        rawContract.objectives_completed ??
+        details?.objectives_completed ??
+        details?.objectivesCompleted;
+      const cTotal =
+        rawContract.objectivesTotal ??
+        rawContract.objectives_total ??
+        details?.objectives_total ??
+        details?.objectivesTotal;
+      const cEnds =
+        rawContract.endsAtUnixMs ??
+        rawContract.ends_at_unix_ms ??
+        details?.ends_at_unix_ms ??
+        details?.endsAtUnixMs;
+      const cRev = rawContract.revision ?? 0;
+
       snap.trackedContract = {
-        revision:
-          typeof obj.trackedContract.revision === 'number' &&
-          Number.isFinite(obj.trackedContract.revision)
-            ? obj.trackedContract.revision
-            : 0,
-        contractId:
-          typeof obj.trackedContract.contractId === 'string'
-            ? obj.trackedContract.contractId
-            : undefined,
-        title:
-          typeof obj.trackedContract.title === 'string'
-            ? obj.trackedContract.title
-            : undefined,
-        giverName:
-          typeof obj.trackedContract.giverName === 'string'
-            ? obj.trackedContract.giverName
-            : undefined,
-        currentObjectiveText:
-          typeof obj.trackedContract.currentObjectiveText === 'string'
-            ? obj.trackedContract.currentObjectiveText
-            : undefined,
+        revision: typeof cRev === 'number' && Number.isFinite(cRev) ? cRev : 0,
+        contractId: typeof cId === 'string' && cId.trim() ? cId.trim() : undefined,
+        title: typeof cTitle === 'string' && cTitle.trim() ? cTitle.trim() : undefined,
+        giverName: typeof cGiver === 'string' && cGiver.trim() ? cGiver.trim() : undefined,
+        currentObjectiveText: typeof cObjText === 'string' && cObjText.trim() ? cObjText.trim() : undefined,
         objectivesCompleted:
-          typeof obj.trackedContract.objectivesCompleted === 'number' &&
-          Number.isFinite(obj.trackedContract.objectivesCompleted)
-            ? obj.trackedContract.objectivesCompleted
-            : undefined,
+          typeof cCompleted === 'number' && Number.isFinite(cCompleted) ? cCompleted : undefined,
         objectivesTotal:
-          typeof obj.trackedContract.objectivesTotal === 'number' &&
-          Number.isFinite(obj.trackedContract.objectivesTotal)
-            ? obj.trackedContract.objectivesTotal
-            : undefined,
+          typeof cTotal === 'number' && Number.isFinite(cTotal) ? cTotal : undefined,
         endsAtUnixMs:
-          typeof obj.trackedContract.endsAtUnixMs === 'number' &&
-          Number.isFinite(obj.trackedContract.endsAtUnixMs)
-            ? obj.trackedContract.endsAtUnixMs
-            : null,
+          typeof cEnds === 'number' && Number.isFinite(cEnds) ? cEnds : null,
       };
-    } else if (obj.trackedContract === null) {
+    } else if (rawContract === null) {
       snap.trackedContract = null;
     }
 
+    const rawShowLoc = obj.showLocation ?? obj.show_location;
     if (
-      obj.showLocation &&
-      typeof obj.showLocation === 'object' &&
-      typeof obj.showLocation.x === 'number' &&
-      typeof obj.showLocation.y === 'number' &&
-      typeof obj.showLocation.z === 'number' &&
-      Number.isFinite(obj.showLocation.x) &&
-      Number.isFinite(obj.showLocation.y) &&
-      Number.isFinite(obj.showLocation.z)
+      rawShowLoc &&
+      typeof rawShowLoc === 'object' &&
+      typeof rawShowLoc.x === 'number' &&
+      typeof rawShowLoc.y === 'number' &&
+      typeof rawShowLoc.z === 'number' &&
+      Number.isFinite(rawShowLoc.x) &&
+      Number.isFinite(rawShowLoc.y) &&
+      Number.isFinite(rawShowLoc.z)
     ) {
       snap.showLocation = {
-        x: obj.showLocation.x,
-        y: obj.showLocation.y,
-        z: obj.showLocation.z,
-        raw: typeof obj.showLocation.raw === 'string' ? obj.showLocation.raw : undefined,
+        x: rawShowLoc.x,
+        y: rawShowLoc.y,
+        z: rawShowLoc.z,
+        raw: typeof rawShowLoc.raw === 'string' ? rawShowLoc.raw : undefined,
       };
     }
 

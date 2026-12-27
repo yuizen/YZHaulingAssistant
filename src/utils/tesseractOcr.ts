@@ -571,28 +571,28 @@ function parseRewardCandidate(raw: string): { value: number; isGrouped: boolean 
   if (!text) return null;
 
   // Prefer proper thousand-separated format like "1,268,250" or "745,250"
-  const groupedMatch = text.match(/([1-9][0-9]{0,2}(?:,[0-9]{3})+)/);
+  const groupedMatch = text.match(/(?:^|[^0-9])([1-9][0-9]{0,2}(?:,[0-9]{3})+)(?:$|[^0-9])/);
   if (groupedMatch && groupedMatch[1]) {
     const val = parseInt(groupedMatch[1].replace(/,/g, ''), 10);
-    if (!isNaN(val) && val >= 500) {
+    if (!isNaN(val) && val >= 1000 && val <= 25000000) {
       return { value: val, isGrouped: true };
     }
   }
 
   // Secondary: period-separated or noisy comma format (e.g. "1.268.250")
-  const dotGroupedMatch = text.match(/([1-9][0-9]{0,2}(?:\.[0-9]{3})+)/);
+  const dotGroupedMatch = text.match(/(?:^|[^0-9])([1-9][0-9]{0,2}(?:\.[0-9]{3})+)(?:$|[^0-9])/);
   if (dotGroupedMatch && dotGroupedMatch[1]) {
     const val = parseInt(dotGroupedMatch[1].replace(/\./g, ''), 10);
-    if (!isNaN(val) && val >= 500) {
+    if (!isNaN(val) && val >= 1000 && val <= 25000000) {
       return { value: val, isGrouped: true };
     }
   }
 
-  // Fallback raw digits >= 500
-  const digits = text.replace(/[^0-9]/g, '');
-  if (digits.length >= 4 && digits.length <= 9) {
-    const val = parseInt(digits, 10);
-    if (!isNaN(val) && val >= 500) {
+  // Strict fallback: only contiguous 4-8 digit number tokens (never concatenate unrelated digits across spaces/symbols)
+  const cleanTokens = text.match(/(?:^|[^0-9])([1-9][0-9]{3,7})(?:$|[^0-9])/g);
+  if (cleanTokens && cleanTokens.length === 1) {
+    const val = parseInt(cleanTokens[0].replace(/[^0-9]/g, ''), 10);
+    if (!isNaN(val) && val >= 1000 && val <= 25000000) {
       return { value: val, isGrouped: false };
     }
   }
@@ -736,7 +736,11 @@ async function extractRewardFromHeaderROI(
       return b.confidence - a.confidence;
     });
 
-    return candidates[0].value;
+    const winner = candidates[0];
+    // Reject low-confidence ungrouped reads so random glyphs don't populate a wrong reward
+    if (!winner.isGrouped && winner.confidence < 75) return null;
+    if (winner.confidence < 50) return null;
+    return winner.value;
   } catch (err) {
     console.warn('Header Reward ROI extraction failed:', err);
     return null;
@@ -1316,17 +1320,16 @@ export function parseStarCitizenData(
     name += ' Station';
   }
 
-  // REWARD: Extract numerical payout (never strip leading '1', always support 1-digit millions e.g. 1,268,250)
+  // REWARD: Extract numerical payout (never strip leading '1', require grouped thousands or high-signal Reward/Payout anchor)
   let payout = 0;
-  if (verifiedRewardOverride && verifiedRewardOverride >= 500) {
+  if (verifiedRewardOverride && verifiedRewardOverride >= 1000 && verifiedRewardOverride <= 25000000) {
     payout = verifiedRewardOverride;
   } else {
     const rewardMatch =
       normText.match(
         /(?:Reward|Payout|¤|aUEC)\s*[:=]?\s*(?:[¤oO°*©@]\s*)?([1-9][0-9]{0,2}(?:[,\.][0-9]{3})+)/i
       ) ||
-      normText.match(/(?:Reward|Payout|¤|aUEC)\s*[:=]?\s*(?:[¤oO°*©@]\s*)?([0-9,\.]{4,12})/i) ||
-      normText.match(/\b([1-9][0-9]{0,2}(?:,[0-9]{3})+)\b/);
+      normText.match(/(?:Reward|Payout|aUEC)\s*[:=]?\s*(?:[¤oO°*©@]\s*)?([1-9][0-9]{3,7})\b/i);
 
     if (rewardMatch && rewardMatch[1]) {
       const cleanedNum = rewardMatch[1]
@@ -1334,14 +1337,14 @@ export function parseStarCitizenData(
         .replace(/[lI]/g, '1')
         .replace(/[^0-9]/g, '');
       const num = parseInt(cleanedNum, 10);
-      if (!isNaN(num) && num >= 500) {
+      if (!isNaN(num) && num >= 1000 && num <= 25000000) {
         payout = num;
       }
     }
   }
 
   if (payout === 0) {
-    warnings.push('Could not read contract payout (aUEC) — please enter manually.');
+    warnings.push('Could not verify contract payout (aUEC) — please enter manually.');
   }
 
   // MAX SCU CRATE: prefer explicit "(32 SCU or smaller)" before any loose numeric SCU token

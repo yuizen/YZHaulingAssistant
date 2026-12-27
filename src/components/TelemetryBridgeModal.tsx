@@ -168,6 +168,37 @@ export const TelemetryBridgeModal: React.FC<TelemetryBridgeModalProps> = ({
                 <span className="text-[9px] text-slate-500 block uppercase">Calibrated Legs</span>
                 <span className="text-purple-300 font-bold">{calibratedLegCount} cached</span>
               </div>
+              <div className="col-span-2 pt-2 border-t border-[#15243b]">
+                <span className="text-[9px] text-slate-500 block uppercase">Tracked Contract (Telemetry)</span>
+                {bridgeState.trackedContract ? (
+                  <div className="mt-1 space-y-0.5 text-[10px]">
+                    <div className="text-teal-200 font-bold truncate">
+                      {bridgeState.trackedContract.title || bridgeState.trackedContract.contractId || 'Untitled contract'}
+                    </div>
+                    <div className="text-slate-400 flex flex-wrap items-center gap-x-2">
+                      {bridgeState.trackedContract.giverName && (
+                        <span>{bridgeState.trackedContract.giverName}</span>
+                      )}
+                      {typeof bridgeState.trackedContract.objectivesTotal === 'number' &&
+                        bridgeState.trackedContract.objectivesTotal > 0 && (
+                          <span className="text-cyan-300">
+                            Obj {bridgeState.trackedContract.objectivesCompleted ?? 0}/{bridgeState.trackedContract.objectivesTotal}
+                          </span>
+                        )}
+                      {bridgeState.trackedContract.revision > 0 && (
+                        <span className="text-slate-500">rev {bridgeState.trackedContract.revision}</span>
+                      )}
+                    </div>
+                    {bridgeState.trackedContract.currentObjectiveText && (
+                      <div className="text-slate-300 truncate" title={bridgeState.trackedContract.currentObjectiveText}>
+                        {bridgeState.trackedContract.currentObjectiveText}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <span className="text-[10px] text-slate-500">No active trackedContract frame received yet</span>
+                )}
+              </div>
             </div>
           )}
         </div>

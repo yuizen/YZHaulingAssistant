@@ -36,12 +36,12 @@ export function parseBridgeObjective(text?: string): ParsedBridgeObjective {
   const cleaned = text.replace(/\s+/g, ' ').trim();
   const out: ParsedBridgeObjective = {};
 
-  // SCU progress counter (e.g. "230/460 SCU" or "0/419")
+  // SCU progress counter (e.g. "230/460 SCU" or "Deliver 0/419 of Carbon")
   const scuMatch = cleaned.match(/\b(\d+)\s*\/\s*(\d+)\s*(?:SCU)?\b/i);
-  if (scuMatch && /scu/i.test(cleaned)) {
+  if (scuMatch && (/\bscu\b/i.test(cleaned) || /\b(?:deliver|collect|pick\s*up|drop\s*off|haul)\b/i.test(cleaned))) {
     const cur = parseInt(scuMatch[1], 10);
     const tot = parseInt(scuMatch[2], 10);
-    if (Number.isFinite(cur) && Number.isFinite(tot) && tot > 0) {
+    if (Number.isFinite(cur) && Number.isFinite(tot) && tot > 0 && cur <= tot) {
       out.deliveredScu = cur;
       out.totalScu = tot;
     }
@@ -339,11 +339,20 @@ export function fuseOcrWithSources(params: {
       const hasDest = out.destinations.some(
         (d) => normalizeTitle(d.location) === normalizeTitle(obj.destination)
       );
-      if (!hasDest && out.destinations.length <= 1) {
+      if (!hasDest && out.destinations.length === 0) {
         out.destinations = [
           {
             location: obj.destination,
             scu: out.totalSCU || (ocr.totalSCU > 0 ? ocr.totalSCU : 0),
+            commodity: out.commodity,
+          },
+        ];
+        keptFromBridge.push(`Destination (${obj.destination})`);
+      } else if (!hasDest && out.destinations.length === 1 && !out.destinations[0].location.trim()) {
+        out.destinations = [
+          {
+            location: obj.destination,
+            scu: out.destinations[0].scu || out.totalSCU || (ocr.totalSCU > 0 ? ocr.totalSCU : 0),
             commodity: out.commodity,
           },
         ];
