@@ -1,7 +1,18 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
-import { SystemName, HaulingContract, MapNode, ShipPreset } from '../types';
+import {
+  SystemName,
+  HaulingContract,
+  MapNode,
+  ShipPreset,
+  RouteOptimizationMode,
+  ShowLocationCoord,
+  CalibratedLegRecord,
+  TelemetryQuantumTravel,
+} from '../types';
 import { STARMAP_SYSTEMS } from '../data/starmapData';
 import { getCargoElevatorType, getCargoElevatorLabel, getCargoElevatorTooltip, findLocationEntry } from '../data/commoditiesData';
+import { getDistanceGmFromCoordToNode } from '../utils/showLocationParser';
+import { makeLegCacheKey } from '../utils/telemetryMapper';
 import {
   SHIPS_PRESETS,
   getShipBays,
@@ -55,6 +66,11 @@ interface NavMapProps {
   selectedShip?: ShipPreset;
   selectedShipId?: string;
   onSelectShipId?: (id: string) => void;
+  routeOptMode?: RouteOptimizationMode;
+  onChangeRouteOptMode?: (mode: RouteOptimizationMode) => void;
+  showLocationCoord?: ShowLocationCoord | null;
+  calibratedLegs?: Record<string, CalibratedLegRecord>;
+  liveQuantumTravel?: TelemetryQuantumTravel | null;
 }
 
 export interface OptimizedWaypoint {
@@ -109,6 +125,11 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
   selectedShip,
   selectedShipId,
   onSelectShipId,
+  routeOptMode = 'density',
+  onChangeRouteOptMode,
+  showLocationCoord,
+  calibratedLegs,
+  liveQuantumTravel,
 }) => {
   const DEFAULT_PITCH = 0.52;
   const [selectedSystem, setSelectedSystem] = useState<SystemName>('Pyro');
@@ -192,23 +213,23 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
     }
 
     // Pyro
-    if (lower.includes('terminus') || lower.includes('endgame') || lower.includes('ruin') || lower.includes('dudley') || lower.includes('megumi') || lower.includes('rat')) {
+    if (lower.includes('terminus') || lower.includes('endgame') || lower.includes('ruin') || lower.includes('dudley') || lower.includes('megumi')) {
       const termNode = systemData.nodes.find((n) => n.id === 'terminus' || n.name.toLowerCase().includes('terminus'));
       if (termNode) return termNode;
     }
-    if (lower.includes('bloom') || lower.includes('checkmate') || lower.includes('patch') || lower.includes('starlight')) {
+    if (lower.includes('bloom') || lower.includes('orbituary') || lower.includes('patch') || lower.includes('starlight')) {
       const bloomNode = systemData.nodes.find((n) => n.id === 'bloom' || n.name.toLowerCase().includes('bloom'));
       if (bloomNode) return bloomNode;
     }
-    if (lower.includes('monox')) {
+    if (lower.includes('monox') || lower.includes('checkmate')) {
       const monoxNode = systemData.nodes.find((n) => n.id === 'monox' || n.name.toLowerCase().includes('monox'));
       if (monoxNode) return monoxNode;
     }
-    if (lower.includes('gaslight') || lower.includes('pyro v') || lower.includes('ignis') || lower.includes('vatra') || lower.includes('adir') || lower.includes('fairo') || lower.includes('fuego') || lower.includes('vuur')) {
+    if (lower.includes('gaslight') || lower.includes("rat's nest") || lower.includes('rats nest') || lower.includes('rod') || lower.includes('pyro v') || lower.includes('ignis') || lower.includes('vatra') || lower.includes('adir') || lower.includes('fairo') || lower.includes('fuego') || lower.includes('vuur')) {
       const pyroVNode = systemData.nodes.find((n) => n.id === 'pyro_v' || n.name.toLowerCase().includes('pyro v'));
       if (pyroVNode) return pyroVNode;
     }
-    if (lower.includes('orbituary') || lower.includes('pyro iv')) {
+    if (lower.includes('pyro iv')) {
       const pyro4Node = systemData.nodes.find((n) => n.id === 'pyro_iv' || n.name.toLowerCase().includes('pyro iv'));
       if (pyro4Node) return pyro4Node;
     }
@@ -440,32 +461,39 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
   const centerX = 360;
   const centerY = 270;
 
-  // Helper to compute Euclidean distance in map coordinates between two nodes
-  const getNodeMapDistance = (n1?: MapNode, n2?: MapNode): number => {
-    if (!n1 || !n2) return 9999;
-    if (n1.id === n2.id) return 0;
-    const x1 = centerX + n1.orbitRadius * Math.cos(n1.angle);
-    const y1 = centerY + n1.orbitRadius * Math.sin(n1.angle);
-    const x2 = centerX + n2.orbitRadius * Math.cos(n2.angle);
-    const y2 = centerY + n2.orbitRadius * Math.sin(n2.angle);
-    return Math.sqrt((x2 - x1) ** 2 + (y2 - y1) ** 2);
-  };
-
-  // Helper to compute real VerseGuide GM distance
-  const getGmDistance = (n1?: MapNode, n2?: MapNode): number => {
-    if (!n1 || !n2) return 0;
-    if (n1.id === n2.id) return 0.2;
-    const r1 = n1.realGm;
-    const r2 = n2.realGm;
-    const deltaAngle = Math.abs(n2.angle - n1.angle);
-    const dist = Math.sqrt(r1 * r1 + r2 * r2 - 2 * r1 * r2 * Math.cos(deltaAngle));
-    return Math.round(dist * 10) / 10;
-  };
+  // Helper to compute real VerseGuide GM distance (preferring calibrated QT legs when available)
+  const getGmDistance = useCallback(
+    (n1?: MapNode, n2?: MapNode, loc1Name?: string, loc2Name?: string): number => {
+      if (!n1 || !n2) return 0;
+      if (loc1Name && loc2Name && calibratedLegs) {
+        const hit = calibratedLegs[makeLegCacheKey(loc1Name, loc2Name)];
+        if (hit && hit.distanceGm > 0) return hit.distanceGm;
+      }
+      if (n1.id === n2.id) return 0.2;
+      const r1 = n1.realGm;
+      const r2 = n2.realGm;
+      const deltaAngle = Math.abs(n2.angle - n1.angle);
+      const dist = Math.sqrt(r1 * r1 + r2 * r2 - 2 * r1 * r2 * Math.cos(deltaAngle));
+      return Math.round(dist * 10) / 10;
+    },
+    [calibratedLegs]
+  );
 
   // Identify Player's Current Location Node
   const shipNode = useMemo(() => {
     return findNodeForLocation(currentShipLocation || '');
   }, [currentShipLocation, findNodeForLocation]);
+
+  // Use exact /showlocation (x, y, z) for the very first leg when it belongs to the active system
+  const getStartDistanceGm = useCallback(
+    (targetNode: MapNode, targetLocName: string): number => {
+      if (showLocationCoord && (!showLocationCoord.system || showLocationCoord.system === selectedSystem)) {
+        return getDistanceGmFromCoordToNode(showLocationCoord, targetNode);
+      }
+      return getGmDistance(shipNode, targetNode, currentShipLocation || undefined, targetLocName);
+    },
+    [showLocationCoord, selectedSystem, shipNode, currentShipLocation, getGmDistance]
+  );
 
   // Compute Density-First Multi-Stop Route Optimization
   // User Requirement:
@@ -757,30 +785,136 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
       return { optimizedWaypoints: [], totalRouteGm: 0, nextTargetWaypoint: null };
     }
 
-    // Density-First Multi-Contract Dispatch Algorithm:
-    // Sorts stops by combinedCount DESCENDING (highest density hubs first: e.g. 4 pickups at Endgame before 2 at Patch City)
-    // Within the same density tier, sorts via Nearest-Neighbor Quantum Travel distance to preserve flight efficiency.
-    const sequenceStopsByDensityAndDistance = (
+    // Helper: Nearest-Neighbor chain with optional exact /showlocation origin + 2-opt refinement
+    const orderByShortestDistance = (
       stops: CombinedStop[],
-      startNode?: MapNode
+      startNode?: MapNode,
+      startLocName?: string,
+      useShowLocOrigin = false
     ): CombinedStop[] => {
+      if (stops.length <= 1) return [...stops];
+      const remaining = [...stops];
+      const ordered: CombinedStop[] = [];
+      let curNode = startNode;
+      let curLocName = startLocName;
+      let isFirstStep = true;
+
+      while (remaining.length > 0) {
+        let bestIdx = 0;
+        let minDist = Infinity;
+        for (let i = 0; i < remaining.length; i++) {
+          const dist =
+            isFirstStep && useShowLocOrigin
+              ? getStartDistanceGm(remaining[i].nodeMatch, remaining[i].location)
+              : getGmDistance(curNode, remaining[i].nodeMatch, curLocName, remaining[i].location);
+          if (dist < minDist) {
+            minDist = dist;
+            bestIdx = i;
+          }
+        }
+        const [nextStop] = remaining.splice(bestIdx, 1);
+        ordered.push(nextStop);
+        curNode = nextStop.nodeMatch;
+        curLocName = nextStop.location;
+        isFirstStep = false;
+      }
+
+      // Light 2-opt pass to uncross zig-zags for chains up to 16 stops
+      if (ordered.length >= 3 && ordered.length <= 16) {
+        const legDist = (aNode: MapNode | undefined, aName: string | undefined, b: CombinedStop, first: boolean) =>
+          first && useShowLocOrigin
+            ? getStartDistanceGm(b.nodeMatch, b.location)
+            : getGmDistance(aNode, b.nodeMatch, aName, b.location);
+        const pathCost = (arr: CombinedStop[]) => {
+          let sum = 0;
+          for (let i = 0; i < arr.length; i++) {
+            sum += legDist(
+              i === 0 ? startNode : arr[i - 1].nodeMatch,
+              i === 0 ? startLocName : arr[i - 1].location,
+              arr[i],
+              i === 0
+            );
+          }
+          return sum;
+        };
+        let improved = true;
+        let bestCost = pathCost(ordered);
+        let guard = 0;
+        while (improved && guard < 12) {
+          improved = false;
+          guard++;
+          for (let i = 0; i < ordered.length - 1; i++) {
+            for (let j = i + 1; j < ordered.length; j++) {
+              const candidate = [
+                ...ordered.slice(0, i),
+                ...ordered.slice(i, j + 1).reverse(),
+                ...ordered.slice(j + 1),
+              ];
+              const cost = pathCost(candidate);
+              if (cost + 0.05 < bestCost) {
+                ordered.splice(0, ordered.length, ...candidate);
+                bestCost = cost;
+                improved = true;
+              }
+            }
+          }
+        }
+      }
+
+      return ordered;
+    };
+
+    const sequenceStopsByMode = (
+      stops: CombinedStop[],
+      startNode?: MapNode,
+      startLocName?: string,
+      useShowLocOrigin = false
+    ): CombinedStop[] => {
+      if (stops.length <= 1) return [...stops];
+
+      if (routeOptMode === 'shortest') {
+        return orderByShortestDistance(stops, startNode, startLocName, useShowLocOrigin);
+      }
+
+      if (routeOptMode === 'internal_first') {
+        const internalStops = stops.filter((s) => getCargoElevatorType(s.location) !== 'external');
+        const externalStops = stops.filter((s) => getCargoElevatorType(s.location) === 'external');
+        const orderedInternal = orderByShortestDistance(
+          internalStops,
+          startNode,
+          startLocName,
+          useShowLocOrigin
+        );
+        const lastInternal = orderedInternal[orderedInternal.length - 1];
+        const orderedExternal = orderByShortestDistance(
+          externalStops,
+          lastInternal ? lastInternal.nodeMatch : startNode,
+          lastInternal ? lastInternal.location : startLocName,
+          orderedInternal.length === 0 && useShowLocOrigin
+        );
+        return [...orderedInternal, ...orderedExternal];
+      }
+
+      // Default: Density-First (highest combinedCount first, nearest Gm within each tier)
       let currentLoc = startNode;
+      let currentName = startLocName;
+      let isFirstStep = true;
       const remaining = [...stops];
       const result: CombinedStop[] = [];
-
-      // Extract unique combinedCount tiers descending (e.g. [4, 2, 1])
       const uniqueCounts = Array.from(new Set(remaining.map((s) => s.combinedCount))).sort(
         (a, b) => b - a
       );
 
       for (const count of uniqueCounts) {
-        // Collect all stops belonging to this density tier
         const tier = remaining.filter((s) => s.combinedCount === count);
         while (tier.length > 0) {
           let bestIdx = 0;
-          let minDist = 999999;
+          let minDist = Infinity;
           for (let i = 0; i < tier.length; i++) {
-            const dist = getNodeMapDistance(currentLoc, tier[i].nodeMatch);
+            const dist =
+              isFirstStep && useShowLocOrigin
+                ? getStartDistanceGm(tier[i].nodeMatch, tier[i].location)
+                : getGmDistance(currentLoc, tier[i].nodeMatch, currentName, tier[i].location);
             if (dist < minDist) {
               minDist = dist;
               bestIdx = i;
@@ -789,21 +923,33 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
           const [nextStop] = tier.splice(bestIdx, 1);
           result.push(nextStop);
           currentLoc = nextStop.nodeMatch;
+          currentName = nextStop.location;
+          isFirstStep = false;
         }
       }
 
       return result;
     };
 
-    // 1. Sequence all pickups by density descending, starting from departure base
-    const orderedPickups = sequenceStopsByDensityAndDistance(systemPickups, shipNode);
+    // 1. Sequence all pickups using selected mode starting from departure base / /showlocation
+    const orderedPickups = sequenceStopsByMode(
+      systemPickups,
+      shipNode,
+      currentShipLocation || undefined,
+      true
+    );
 
-    // 2. Sequence all destinations by density descending, starting from the final pickup location
-    const lastPickupNode = orderedPickups.length > 0 ? orderedPickups[orderedPickups.length - 1].nodeMatch : shipNode;
+    // 2. Sequence all destinations using selected mode starting from final pickup
+    const lastPickup = orderedPickups.length > 0 ? orderedPickups[orderedPickups.length - 1] : undefined;
     const orderedDestinations =
       systemDestinations.length === 1
         ? systemDestinations
-        : sequenceStopsByDensityAndDistance(systemDestinations, lastPickupNode);
+        : sequenceStopsByMode(
+            systemDestinations,
+            lastPickup ? lastPickup.nodeMatch : shipNode,
+            lastPickup ? lastPickup.location : currentShipLocation || undefined,
+            orderedPickups.length === 0
+          );
 
     // Combined route: all pickups first, followed by deliveries
     const orderedStops: CombinedStop[] = [...orderedPickups, ...orderedDestinations];
@@ -813,8 +959,11 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
 
     let totalGm = 0;
     const finalWaypoints: OptimizedWaypoint[] = orderedStops.map((stop, idx) => {
-      const prevNode = idx === 0 ? shipNode : orderedStops[idx - 1].nodeMatch;
-      const legDist = getGmDistance(prevNode, stop.nodeMatch);
+      const prevStop = idx === 0 ? undefined : orderedStops[idx - 1];
+      const legDist =
+        idx === 0
+          ? getStartDistanceGm(stop.nodeMatch, stop.location)
+          : getGmDistance(prevStop?.nodeMatch, stop.nodeMatch, prevStop?.location, stop.location);
       totalGm += legDist;
 
       return {
@@ -835,7 +984,7 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
       totalRouteGm: Math.round(totalGm * 10) / 10,
       nextTargetWaypoint: targetWp,
     };
-  }, [truckContracts, currentSystemData, shipNode]);
+  }, [truckContracts, currentSystemData, shipNode, currentShipLocation, routeOptMode, getGmDistance, getStartDistanceGm]);
 
   const hasAnyCompleted = optimizedWaypoints.length > 0 && optimizedWaypoints.some((wp) => wp.completed);
   const isAllRouteCompleted = optimizedWaypoints.length > 0 && optimizedWaypoints.every((wp) => wp.completed);
@@ -959,25 +1108,71 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-scifi text-2xl font-bold tracking-wider text-slate-100 uppercase flex items-center gap-2">
-            <span>NAV MAP & ROUTE OPTIMIZER</span>
+            <span>NAV MAP &amp; ROUTE OPTIMIZER</span>
             <span className="text-xs font-mono px-2 py-0.5 rounded-full bg-teal-500/20 text-teal-300 border border-teal-500/40 font-normal">
-              NEAREST NEIGHBOR TSP
+              {routeOptMode === 'shortest'
+                ? 'SHORTEST DISTANCE'
+                : routeOptMode === 'internal_first'
+                ? 'INTERNAL → EXTERNAL'
+                : 'DENSITY FIRST'}
             </span>
           </h1>
           <p className="text-xs tracking-widest text-slate-400 font-mono mt-0.5">
-            STAR CITIZEN · REAL ORBITAL RADII & QUANTUM TRAVEL TELEMETRY
+            STAR CITIZEN · VERSEGUIDE ORBITAL RADII &amp; QUANTUM TRAVEL TELEMETRY
+            {liveQuantumTravel?.state === 'TRAVELING' && liveQuantumTravel.destinationName && (
+              <span className="ml-2 text-amber-300 font-bold">
+                · QT → {liveQuantumTravel.destinationName}
+                {liveQuantumTravel.remainingDistanceM
+                  ? ` (${(liveQuantumTravel.remainingDistanceM / 1e9).toFixed(1)} GM)`
+                  : ''}
+                {liveQuantumTravel.etaSeconds
+                  ? ` · ${Math.round(liveQuantumTravel.etaSeconds)}s`
+                  : ''}
+              </span>
+            )}
           </p>
         </div>
 
-        {/* Current Location button & status */}
-        <div className="flex items-center gap-2">
+        {/* Route mode selector & Current Location button */}
+        <div className="flex flex-wrap items-center gap-2">
+          {onChangeRouteOptMode && (
+            <div className="flex items-center p-0.5 rounded-xl bg-[#0a1426] border border-[#1d3150] font-mono text-[10px]">
+              {(
+                [
+                  { id: 'density', label: 'Density' },
+                  { id: 'shortest', label: 'Shortest Gm' },
+                  { id: 'internal_first', label: 'Internal → External' },
+                ] as Array<{ id: RouteOptimizationMode; label: string }>
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => onChangeRouteOptMode(m.id)}
+                  className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
+                    routeOptMode === m.id
+                      ? 'bg-teal-500 text-slate-950'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          )}
+
           <button
             type="button"
             onClick={onOpenSelectLocation}
             className="px-3.5 py-1.5 rounded-xl bg-[#111e33] hover:bg-[#182b4a] border border-teal-500/40 hover:border-teal-400 text-teal-300 text-xs font-mono font-bold flex items-center gap-2 transition-all cursor-pointer shadow-sm"
           >
             <Navigation className="w-3.5 h-3.5 text-teal-400" />
-            <span>Ship Location: <strong className="text-white underline">{currentShipLocation || 'Set Location'}</strong></span>
+            <span>
+              Ship Location:{' '}
+              <strong className="text-white underline">
+                {currentShipLocation || 'Set Location'}
+              </strong>
+              {showLocationCoord ? ' · 3D' : ''}
+            </span>
           </button>
 
           <button
@@ -986,7 +1181,7 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
             className="px-3 py-1.5 rounded-xl bg-purple-500/20 hover:bg-purple-500/30 border border-purple-500/50 text-purple-200 text-xs font-mono font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
           >
             <Compass className="w-3.5 h-3.5 text-purple-400" />
-            <span>Re-Optimize</span>
+            <span>/showlocation</span>
           </button>
         </div>
       </div>

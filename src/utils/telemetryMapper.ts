@@ -1,0 +1,294 @@
+import {
+  CalibratedLegRecord,
+  HaulingTelemetrySnapshot,
+  SystemName,
+} from '../types';
+import { findLocationEntry } from '../data/commoditiesData';
+import { SHIPS_PRESETS } from '../data/shipsData';
+
+export const CALIBRATED_LEGS_STORAGE_KEY = 'yx_calibrated_legs_v1';
+
+const VALID_SYSTEMS: SystemName[] = ['Stanton', 'Pyro', 'Nyx'];
+const VALID_QT_STATES = new Set([
+  'UNSPECIFIED',
+  'OFF',
+  'IDLE',
+  'ALIGNING',
+  'TRAVELING',
+  'COOLDOWN',
+]);
+
+/**
+ * Safely validates and normalizes an incoming WebSocket JSON payload from the desktop bridge.
+ */
+export function parseTelemetrySnapshot(raw: string): HaulingTelemetrySnapshot | null {
+  try {
+    const obj = JSON.parse(raw);
+    if (!obj || typeof obj !== 'object') return null;
+    if (obj.protocolVersion !== 1) return null;
+
+    const snap: HaulingTelemetrySnapshot = {
+      protocolVersion: 1,
+      bridgeConnectedToGame: Boolean(obj.bridgeConnectedToGame),
+    };
+
+    if (obj.location && typeof obj.location === 'object') {
+      snap.location = {
+        system: typeof obj.location.system === 'string' ? obj.location.system : undefined,
+        name: typeof obj.location.name === 'string' ? obj.location.name : undefined,
+      };
+    } else if (obj.location === null) {
+      snap.location = null;
+    }
+
+    if (obj.ship && typeof obj.ship === 'object') {
+      snap.ship = {
+        name: typeof obj.ship.name === 'string' ? obj.ship.name : undefined,
+        className: typeof obj.ship.className === 'string' ? obj.ship.className : undefined,
+      };
+    } else if (obj.ship === null) {
+      snap.ship = null;
+    }
+
+    if (typeof obj.uecBalance === 'number' && Number.isFinite(obj.uecBalance)) {
+      snap.uecBalance = obj.uecBalance;
+    }
+
+    if (obj.quantumTravel && typeof obj.quantumTravel === 'object') {
+      const qtState = typeof obj.quantumTravel.state === 'string'
+        ? obj.quantumTravel.state.toUpperCase()
+        : 'UNSPECIFIED';
+      snap.quantumTravel = {
+        state: (VALID_QT_STATES.has(qtState) ? qtState : 'UNSPECIFIED') as NonNullable<
+          HaulingTelemetrySnapshot['quantumTravel']
+        >['state'],
+        destinationName:
+          typeof obj.quantumTravel.destinationName === 'string'
+            ? obj.quantumTravel.destinationName
+            : undefined,
+        remainingDistanceM:
+          typeof obj.quantumTravel.remainingDistanceM === 'number' &&
+          Number.isFinite(obj.quantumTravel.remainingDistanceM)
+            ? obj.quantumTravel.remainingDistanceM
+            : undefined,
+        etaSeconds:
+          typeof obj.quantumTravel.etaSeconds === 'number' &&
+          Number.isFinite(obj.quantumTravel.etaSeconds)
+            ? obj.quantumTravel.etaSeconds
+            : undefined,
+      };
+    } else if (obj.quantumTravel === null) {
+      snap.quantumTravel = null;
+    }
+
+    if (obj.trackedContract && typeof obj.trackedContract === 'object') {
+      snap.trackedContract = {
+        revision:
+          typeof obj.trackedContract.revision === 'number' &&
+          Number.isFinite(obj.trackedContract.revision)
+            ? obj.trackedContract.revision
+            : 0,
+        contractId:
+          typeof obj.trackedContract.contractId === 'string'
+            ? obj.trackedContract.contractId
+            : undefined,
+        title:
+          typeof obj.trackedContract.title === 'string'
+            ? obj.trackedContract.title
+            : undefined,
+        giverName:
+          typeof obj.trackedContract.giverName === 'string'
+            ? obj.trackedContract.giverName
+            : undefined,
+        currentObjectiveText:
+          typeof obj.trackedContract.currentObjectiveText === 'string'
+            ? obj.trackedContract.currentObjectiveText
+            : undefined,
+        objectivesCompleted:
+          typeof obj.trackedContract.objectivesCompleted === 'number' &&
+          Number.isFinite(obj.trackedContract.objectivesCompleted)
+            ? obj.trackedContract.objectivesCompleted
+            : undefined,
+        objectivesTotal:
+          typeof obj.trackedContract.objectivesTotal === 'number' &&
+          Number.isFinite(obj.trackedContract.objectivesTotal)
+            ? obj.trackedContract.objectivesTotal
+            : undefined,
+        endsAtUnixMs:
+          typeof obj.trackedContract.endsAtUnixMs === 'number' &&
+          Number.isFinite(obj.trackedContract.endsAtUnixMs)
+            ? obj.trackedContract.endsAtUnixMs
+            : null,
+      };
+    } else if (obj.trackedContract === null) {
+      snap.trackedContract = null;
+    }
+
+    if (
+      obj.showLocation &&
+      typeof obj.showLocation === 'object' &&
+      typeof obj.showLocation.x === 'number' &&
+      typeof obj.showLocation.y === 'number' &&
+      typeof obj.showLocation.z === 'number' &&
+      Number.isFinite(obj.showLocation.x) &&
+      Number.isFinite(obj.showLocation.y) &&
+      Number.isFinite(obj.showLocation.z)
+    ) {
+      snap.showLocation = {
+        x: obj.showLocation.x,
+        y: obj.showLocation.y,
+        z: obj.showLocation.z,
+        raw: typeof obj.showLocation.raw === 'string' ? obj.showLocation.raw : undefined,
+      };
+    }
+
+    return snap;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Maps raw telemetry system/location strings into canonical app `SystemName` & station name.
+ */
+export function mapTelemetryLocation(loc?: HaulingTelemetrySnapshot['location']): {
+  system?: SystemName;
+  name?: string;
+} {
+  if (!loc) return {};
+  let system: SystemName | undefined;
+  if (loc.system) {
+    const lower = loc.system.toLowerCase();
+    system = VALID_SYSTEMS.find((s) => lower.includes(s.toLowerCase()));
+  }
+
+  let name: string | undefined;
+  if (loc.name && loc.name.trim()) {
+    const rawName = loc.name.trim();
+    const known = findLocationEntry(rawName);
+    if (known) {
+      name = known.name;
+      if (!system && known.system) system = known.system;
+    } else {
+      name = rawName;
+    }
+  }
+
+  return { system, name };
+}
+
+/**
+ * Matches a Star Citizen vehicle display name or internal class_name to a preset/custom ship ID.
+ */
+export function mapTelemetryShipId(ship?: HaulingTelemetrySnapshot['ship']): string | undefined {
+  if (!ship) return undefined;
+  const candidates = [ship.name, ship.className]
+    .filter((v): v is string => Boolean(v && v.trim()))
+    .map((v) => v.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim());
+
+  if (candidates.length === 0) return undefined;
+
+  // Load any custom ships once
+  let allShips = SHIPS_PRESETS;
+  try {
+    const saved = localStorage.getItem('yx_custom_ships_v1');
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) allShips = [...SHIPS_PRESETS, ...parsed];
+    }
+  } catch {
+    // ignore malformed custom ship storage
+  }
+
+  for (const cand of candidates) {
+    // Exact normalized match
+    const exact = allShips.find(
+      (s) => s.name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() === cand
+    );
+    if (exact) return exact.id;
+  }
+
+  // Fuzzy token containment (prefer longest ship name to avoid matching "C2" over "C2 Hercules")
+  const sorted = [...allShips].sort((a, b) => b.name.length - a.name.length);
+  for (const cand of candidates) {
+    const match = sorted.find((s) => {
+      const norm = s.name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      return norm.length >= 3 && (cand.includes(norm) || norm.includes(cand));
+    });
+    if (match) return match.id;
+  }
+
+  return undefined;
+}
+
+/**
+ * Extracts `current / total` SCU progress from a HUD objective line such as
+ * `"Deliver Carbon to Ruin Station above Pyro VI: 230/460 SCU"`.
+ */
+export function parseObjectiveScuProgress(
+  text?: string
+): { current: number; total: number } | null {
+  if (!text) return null;
+  const m = text.match(/\b(\d+)\s*\/\s*(\d+)\s*SCU\b/i);
+  if (!m) return null;
+  const current = parseInt(m[1], 10);
+  const total = parseInt(m[2], 10);
+  if (!Number.isFinite(current) || !Number.isFinite(total) || total <= 0) return null;
+  return { current, total };
+}
+
+export function normalizeLegEndpointKey(name: string): string {
+  return name.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+export function makeLegCacheKey(fromName: string, toName: string): string {
+  const a = normalizeLegEndpointKey(fromName);
+  const b = normalizeLegEndpointKey(toName);
+  return a <= b ? `${a}::${b}` : `${b}::${a}`;
+}
+
+export function loadCalibratedLegs(): Record<string, CalibratedLegRecord> {
+  try {
+    const raw = localStorage.getItem(CALIBRATED_LEGS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveCalibratedLeg(
+  existing: Record<string, CalibratedLegRecord>,
+  fromName: string,
+  toName: string,
+  distanceGm: number
+): Record<string, CalibratedLegRecord> {
+  if (!fromName || !toName || !Number.isFinite(distanceGm) || distanceGm <= 0.1 || distanceGm > 500) {
+    return existing;
+  }
+  const key = makeLegCacheKey(fromName, toName);
+  const prev = existing[key];
+  const samples = prev ? prev.samples + 1 : 1;
+  // Running average weighted slightly toward recent observation
+  const roundedGm = prev
+    ? Math.round((((prev.distanceGm * Math.min(prev.samples, 4)) + distanceGm) / (Math.min(prev.samples, 4) + 1)) * 10) / 10
+    : Math.round(distanceGm * 10) / 10;
+
+  const next: Record<string, CalibratedLegRecord> = {
+    ...existing,
+    [key]: {
+      fromKey: normalizeLegEndpointKey(fromName),
+      toKey: normalizeLegEndpointKey(toName),
+      distanceGm: roundedGm,
+      samples,
+      updatedAt: new Date().toISOString(),
+    },
+  };
+  try {
+    localStorage.setItem(CALIBRATED_LEGS_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage quota errors
+  }
+  return next;
+}

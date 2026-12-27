@@ -52,6 +52,8 @@ export interface HaulingContract {
   notes?: string;
   gameLogMissionId?: string;
   gameLogContractKey?: string;
+  telemetryContractId?: string;
+  endsAtUnixMs?: number;
 }
 
 export interface GameLogStopHint {
@@ -107,6 +109,94 @@ export interface GameLogOcrMergeSummary {
   matchedMissionId: string;
 }
 
+export type RouteOptimizationMode = 'density' | 'shortest' | 'internal_first';
+
+export interface Vector3M {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface ShowLocationCoord {
+  x: number;
+  y: number;
+  z: number;
+  system?: SystemName;
+  nearestBodyId?: string;
+  nearestBodyName?: string;
+  distanceFromBodyKm?: number;
+  raw?: string;
+  updatedAt: string;
+}
+
+export type TelemetryBridgeStatus = 'off' | 'connecting' | 'connected' | 'reconnecting' | 'error';
+
+export interface TelemetryQuantumTravel {
+  state: 'UNSPECIFIED' | 'OFF' | 'IDLE' | 'ALIGNING' | 'TRAVELING' | 'COOLDOWN';
+  destinationName?: string;
+  remainingDistanceM?: number;
+  etaSeconds?: number;
+}
+
+export interface TelemetryTrackedContract {
+  revision: number;
+  contractId?: string;
+  title?: string;
+  giverName?: string;
+  currentObjectiveText?: string;
+  objectivesCompleted?: number;
+  objectivesTotal?: number;
+  endsAtUnixMs?: number | null;
+}
+
+export interface HaulingTelemetrySnapshot {
+  protocolVersion: 1;
+  bridgeConnectedToGame: boolean;
+  location?: {
+    system?: string;
+    name?: string;
+  } | null;
+  ship?: {
+    name?: string;
+    className?: string;
+  } | null;
+  uecBalance?: number | null;
+  quantumTravel?: TelemetryQuantumTravel | null;
+  trackedContract?: TelemetryTrackedContract | null;
+  showLocation?: {
+    x: number;
+    y: number;
+    z: number;
+    raw?: string;
+  } | null;
+}
+
+export interface CalibratedLegRecord {
+  fromKey: string;
+  toKey: string;
+  distanceGm: number;
+  samples: number;
+  updatedAt: string;
+}
+
+export interface TelemetryBridgeState {
+  status: TelemetryBridgeStatus;
+  url: string;
+  bridgeConnectedToGame: boolean;
+  lastMessageAt?: string;
+  errorMessage?: string;
+  currentSystem?: SystemName;
+  currentLocation?: string;
+  activeShipId?: string;
+  activeShipName?: string;
+  uecBalance?: number;
+  sessionUecStart?: number;
+  sessionUecDelta?: number;
+  quantumTravel?: TelemetryQuantumTravel | null;
+  trackedContract?: TelemetryTrackedContract | null;
+  showLocation?: ShowLocationCoord | null;
+}
+
 export interface TradeRoute {
   id: string;
   commodity: string;
@@ -145,6 +235,7 @@ export interface MapNode {
   realGm: number; // Real distance in Gigameters from star
   realAU?: number; // Distance in Astronomical Units from star
   angle: number; // Current angle in radians
+  coordsM?: Vector3M; // Exact VerseGuide system-relative coordinates in meters (when available)
   color: string;
   size: number;
   subStations?: MapSubStation[];

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, lazy, Suspense } from 'react';
-import { GameLogDraft, HaulingContract } from './types';
+import { GameLogDraft, HaulingContract, RouteOptimizationMode, ShowLocationCoord } from './types';
 import {
   calculateContainerBreakdown,
   toggleLocationStop,
@@ -10,6 +10,7 @@ import { Sidebar, AppTab } from './components/Sidebar';
 import { HaulingView } from './components/HaulingView';
 import { getStoredNavTimerElapsedSec, getStoredNavTimerStartIso, resetStoredNavTimer } from './components/RouteMissionTimer';
 import { useGameLogSync } from './hooks/useGameLogSync';
+import { useTelemetryBridge } from './hooks/useTelemetryBridge';
 
 import { SHIPS_PRESETS } from './data/shipsData';
 
@@ -22,6 +23,7 @@ const NewContractModal = lazy(() => import('./components/NewContractModal').then
 const FeedbackModal = lazy(() => import('./components/FeedbackModal').then((m) => ({ default: m.FeedbackModal })));
 const SelectLocationModal = lazy(() => import('./components/SelectLocationModal').then((m) => ({ default: m.SelectLocationModal })));
 const GameLogSyncModal = lazy(() => import('./components/GameLogSyncModal').then((m) => ({ default: m.GameLogSyncModal })));
+const TelemetryBridgeModal = lazy(() => import('./components/TelemetryBridgeModal').then((m) => ({ default: m.TelemetryBridgeModal })));
 
 const TabFallback = () => (
   <div className="p-8 text-center font-mono text-xs text-slate-400 tracking-wider">
@@ -32,6 +34,8 @@ const TabFallback = () => (
 const STORAGE_KEY = 'helm_sc_cargo_contracts_v3';
 const SELECTED_SHIP_KEY = 'yx_selected_ship_id';
 const GAMELOG_ONBOARDING_SEEN_KEY = 'yx_gamelog_onboarding_seen_v1';
+const ROUTE_OPT_MODE_KEY = 'yx_route_opt_mode_v1';
+const SHOWLOCATION_COORD_KEY = 'yx_showlocation_coord_v1';
 
 // Initial authentic Star Citizen contracts matching Screenshot 1
 function getInitialContracts(): HaulingContract[] {
@@ -163,10 +167,75 @@ export default function App() {
     }
   }, []);
 
-  // Player's Current Ship Location and Route Optimization Modal
+  // Player's Current Ship Location, /showlocation 3D coords, and Route Optimization Mode
   const [currentShipLocation, setCurrentShipLocation] = useState<string>('Starlight Service Station');
+  const [showLocationCoord, setShowLocationCoord] = useState<ShowLocationCoord | null>(() => {
+    try {
+      const saved = localStorage.getItem(SHOWLOCATION_COORD_KEY);
+      if (saved) return JSON.parse(saved) as ShowLocationCoord;
+    } catch {
+      // ignore malformed storage
+    }
+    return null;
+  });
+  const [routeOptMode, setRouteOptMode] = useState<RouteOptimizationMode>(() => {
+    try {
+      const saved = localStorage.getItem(ROUTE_OPT_MODE_KEY);
+      if (saved === 'density' || saved === 'shortest' || saved === 'internal_first') return saved;
+    } catch {
+      // ignore malformed storage
+    }
+    return 'density';
+  });
+  const [isTelemetryBridgeModalOpen, setIsTelemetryBridgeModalOpen] = useState(false);
   const [isSelectLocationOpen, setIsSelectLocationOpen] = useState(false);
   const [targetContractForPlot, setTargetContractForPlot] = useState<HaulingContract | null>(null);
+
+  const handleChangeRouteOptMode = useCallback((mode: RouteOptimizationMode) => {
+    setRouteOptMode(mode);
+    try {
+      localStorage.setItem(ROUTE_OPT_MODE_KEY, mode);
+    } catch {
+      // ignore storage failure
+    }
+  }, []);
+
+  const persistShowLocation = useCallback((coord: ShowLocationCoord | null) => {
+    setShowLocationCoord(coord);
+    try {
+      if (coord) {
+        localStorage.setItem(SHOWLOCATION_COORD_KEY, JSON.stringify(coord));
+      } else {
+        localStorage.removeItem(SHOWLOCATION_COORD_KEY);
+      }
+    } catch {
+      // ignore storage failure
+    }
+  }, []);
+
+  // Optional 5.0 Desktop Telemetry Bridge (strictly off until user connects)
+  const {
+    bridgeState,
+    calibratedLegs,
+    connectBridge,
+    disconnectBridge,
+    resetSessionEarnings,
+  } = useTelemetryBridge({
+    onLocationUpdate: (locName) => {
+      setCurrentShipLocation(locName);
+      // Clear stale /showlocation when player moves to a different named station
+      persistShowLocation(null);
+    },
+    onShowLocationUpdate: (coord) => {
+      persistShowLocation(coord);
+      if (coord.nearestBodyName) {
+        setCurrentShipLocation(coord.nearestBodyName);
+      }
+    },
+    onShipDetected: (shipId) => {
+      handleSelectShipId(shipId);
+    },
+  });
 
   // Sync to local storage
   useEffect(() => {
@@ -362,6 +431,7 @@ export default function App() {
   const handleSelectLocation = useCallback(
     (locationName: string) => {
       setCurrentShipLocation(locationName);
+      persistShowLocation(null);
       if (targetContractForPlot) {
         setContracts((prev) =>
           prev.map((c) => (c.id === targetContractForPlot.id ? { ...c, inTruck: true } : c))
@@ -369,7 +439,23 @@ export default function App() {
       }
       setActiveTab('map');
     },
-    [targetContractForPlot]
+    [targetContractForPlot, persistShowLocation]
+  );
+
+  const handleSelectShowLocation = useCallback(
+    (coord: ShowLocationCoord) => {
+      persistShowLocation(coord);
+      if (coord.nearestBodyName) {
+        setCurrentShipLocation(coord.nearestBodyName);
+      }
+      if (targetContractForPlot) {
+        setContracts((prev) =>
+          prev.map((c) => (c.id === targetContractForPlot.id ? { ...c, inTruck: true } : c))
+        );
+      }
+      setActiveTab('map');
+    },
+    [targetContractForPlot, persistShowLocation]
   );
 
   const handleGoToShipTab = useCallback(() => setActiveTab('ship'), []);
@@ -559,6 +645,8 @@ export default function App() {
               onAcceptGameLogDraft={handleAcceptGameLogDraft}
               onDismissGameLogDraft={dismissGameLogPrompt}
               onDismissAllGameLogDrafts={dismissAllGameLogPrompts}
+              telemetryBridgeState={bridgeState}
+              onOpenTelemetryBridgeModal={() => setIsTelemetryBridgeModalOpen(true)}
               selectedShip={selectedShip}
               communityCount={communityCount}
             />
@@ -580,6 +668,11 @@ export default function App() {
                 selectedShip={selectedShip}
                 selectedShipId={selectedShipId}
                 onSelectShipId={handleSelectShipId}
+                routeOptMode={routeOptMode}
+                onChangeRouteOptMode={handleChangeRouteOptMode}
+                showLocationCoord={showLocationCoord}
+                calibratedLegs={calibratedLegs}
+                liveQuantumTravel={bridgeState.quantumTravel}
               />
             )}
 
@@ -614,6 +707,7 @@ export default function App() {
             contractToEdit={contractToEdit}
             gameLogDraft={activeGameLogDraft}
             availableGameLogDrafts={availableGameLogDrafts}
+            telemetryContract={bridgeState.trackedContract}
             selectedShip={selectedShip}
             existingContracts={contracts}
           />
@@ -634,13 +728,28 @@ export default function App() {
           />
         )}
 
+        {isTelemetryBridgeModalOpen && (
+          <TelemetryBridgeModal
+            isOpen={isTelemetryBridgeModalOpen}
+            onClose={() => setIsTelemetryBridgeModalOpen(false)}
+            bridgeState={bridgeState}
+            calibratedLegCount={Object.keys(calibratedLegs).length}
+            onConnect={connectBridge}
+            onDisconnect={disconnectBridge}
+            onResetSessionEarnings={resetSessionEarnings}
+          />
+        )}
+
         {isSelectLocationOpen && (
           <SelectLocationModal
             isOpen={isSelectLocationOpen}
             onClose={() => setIsSelectLocationOpen(false)}
             onSelectLocation={handleSelectLocation}
+            onSelectShowLocation={handleSelectShowLocation}
             contract={targetContractForPlot}
             currentLocation={currentShipLocation}
+            currentShowLocation={showLocationCoord}
+            preferredSystem={bridgeState.currentSystem || gameLogTelemetry.currentSystem}
           />
         )}
 

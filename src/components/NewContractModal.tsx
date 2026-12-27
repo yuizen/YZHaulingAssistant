@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { HaulingContract, CargoPayload, LocationStop, ShipPreset, SystemName, GameLogDraft, GameLogOcrMergeSummary } from '../types';
+import { HaulingContract, CargoPayload, LocationStop, ShipPreset, SystemName, GameLogDraft, GameLogOcrMergeSummary, TelemetryTrackedContract } from '../types';
 import { COMMODITIES_LIST, LOCATIONS_LIST, getCargoElevatorType, getCargoElevatorLabel, getCargoElevatorTooltip, findLocationEntry } from '../data/commoditiesData';
 import { getShipHaulingCapacity, getShipVaultCapacity, getShipManualOnlyCapacity } from '../data/shipsData';
 import { calculateContainerBreakdown } from '../utils/cargoMath';
@@ -13,6 +13,7 @@ interface NewContractModalProps {
   contractToEdit?: HaulingContract | null;
   gameLogDraft?: GameLogDraft | null;
   availableGameLogDrafts?: GameLogDraft[];
+  telemetryContract?: TelemetryTrackedContract | null;
   selectedShip?: ShipPreset;
   existingContracts?: HaulingContract[];
 }
@@ -31,6 +32,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
   contractToEdit,
   gameLogDraft,
   availableGameLogDrafts,
+  telemetryContract,
   selectedShip,
   existingContracts,
 }) => {
@@ -178,10 +180,10 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
       setActiveGameLogDraft(null);
       setGameLogMergeSummary(null);
     } else if (gameLogDraft) {
-      // Pre-fill from Game.log accepted mission while leaving missing fields open for user/OCR
+      // Pre-fill from Telemetry / Game.log accepted mission while leaving missing fields open for user/OCR
       const draftCommodity = gameLogDraft.commodity || 'Carbon';
       const ts = Date.now();
-      setName(gameLogDraft.name || '');
+      setName(telemetryContract?.title || gameLogDraft.name || '');
       setPayout('');
       setMaxBox(8);
       setCommodity(draftCommodity);
@@ -213,8 +215,8 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
       setActiveGameLogDraft(gameLogDraft);
       setGameLogMergeSummary(null);
     } else {
-      // Empty fresh contract form
-      setName('');
+      // Empty fresh contract form (seed title from live tracked telemetry contract if present)
+      setName(telemetryContract?.title || '');
       setPayout('');
       setMaxBox(8);
       setCommodity('Carbon');
@@ -234,7 +236,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
     setIsCommodityDropdownOpen(false);
     setActiveCommodityDropdown(null);
     setActiveLocationDropdown(null);
-  }, [contractToEdit, gameLogDraft, isOpen]);
+  }, [contractToEdit, gameLogDraft, telemetryContract, isOpen]);
 
   // Global paste handler (Ctrl+V) when modal is open
   useEffect(() => {
@@ -697,6 +699,8 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
       createdAt: contractToEdit ? contractToEdit.createdAt : new Date().toISOString(),
       gameLogMissionId: contractToEdit?.gameLogMissionId || activeGameLogDraft?.missionId,
       gameLogContractKey: contractToEdit?.gameLogContractKey || activeGameLogDraft?.contractKey,
+      telemetryContractId: contractToEdit?.telemetryContractId || telemetryContract?.contractId,
+      endsAtUnixMs: contractToEdit?.endsAtUnixMs ?? telemetryContract?.endsAtUnixMs ?? undefined,
     };
 
     onSubmit(newContract);

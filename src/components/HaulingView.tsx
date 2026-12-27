@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useCallback } from 'react';
-import { GameLogDraft, GameLogTelemetryState, HaulingContract, ShipPreset } from '../types';
+import { GameLogDraft, GameLogTelemetryState, HaulingContract, ShipPreset, TelemetryBridgeState } from '../types';
 import { formatAuec, formatDurationHMS, getManifestMetrics, calculateContainerBreakdown } from '../utils/cargoMath';
 import { LOCATIONS_LIST, getCargoElevatorType, getCargoElevatorLabel, getCargoElevatorTooltip, getStationOperationalInfo } from '../data/commoditiesData';
 import { getShipHaulingCapacity, getShipVaultCapacity, getShipManualOnlyCapacity } from '../data/shipsData';
@@ -27,6 +27,7 @@ import {
   Upload,
   CheckCircle2,
   Radio,
+  PlugZap,
 } from 'lucide-react';
 
 // Static telemetry precomputed once at module load
@@ -77,6 +78,8 @@ interface HaulingViewProps {
   onAcceptGameLogDraft?: (draft: GameLogDraft) => void;
   onDismissGameLogDraft?: (missionId: string) => void;
   onDismissAllGameLogDrafts?: () => void;
+  telemetryBridgeState?: TelemetryBridgeState;
+  onOpenTelemetryBridgeModal?: () => void;
   selectedShip?: ShipPreset;
   communityCount: number;
 }
@@ -106,6 +109,8 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
   onAcceptGameLogDraft,
   onDismissGameLogDraft,
   onDismissAllGameLogDrafts,
+  telemetryBridgeState,
+  onOpenTelemetryBridgeModal,
   selectedShip,
 }) => {
   const [subTab, setSubTab] = useState<'contracts' | 'locations' | 'calculator' | 'history'>('contracts');
@@ -422,6 +427,41 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                   : gameLogTelemetry?.status === 'snapshot'
                   ? 'Game.log SNAPSHOT'
                   : 'Game.log'}
+              </span>
+            </button>
+          )}
+
+          {/* Optional 5.0 Desktop Telemetry Bridge Toggle */}
+          {onOpenTelemetryBridgeModal && (
+            <button
+              type="button"
+              onClick={onOpenTelemetryBridgeModal}
+              title="Optional Star Citizen 5.0 Desktop Telemetry Bridge"
+              className={`px-3 py-2 rounded-xl border font-mono text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                telemetryBridgeState?.status === 'connected'
+                  ? 'bg-teal-950/60 hover:bg-teal-950/90 border-teal-500/50 text-teal-300'
+                  : telemetryBridgeState?.status === 'reconnecting' || telemetryBridgeState?.status === 'connecting'
+                  ? 'bg-amber-950/50 hover:bg-amber-950/80 border-amber-500/40 text-amber-300'
+                  : 'bg-[#0a1220] hover:bg-[#121f33] border-[#1a2b42] text-slate-300 hover:text-white'
+              }`}
+            >
+              <PlugZap
+                className={`w-3.5 h-3.5 ${
+                  telemetryBridgeState?.status === 'connected'
+                    ? 'text-teal-400'
+                    : telemetryBridgeState?.status === 'reconnecting' || telemetryBridgeState?.status === 'connecting'
+                    ? 'text-amber-400 animate-pulse'
+                    : 'text-slate-400'
+                }`}
+              />
+              <span className="hidden sm:inline">
+                {telemetryBridgeState?.status === 'connected'
+                  ? telemetryBridgeState.sessionUecDelta !== undefined && telemetryBridgeState.sessionUecDelta !== 0
+                    ? `Bridge (${telemetryBridgeState.sessionUecDelta >= 0 ? '+' : ''}${telemetryBridgeState.sessionUecDelta.toLocaleString()})`
+                    : 'Bridge LIVE'
+                  : telemetryBridgeState?.status === 'reconnecting'
+                  ? 'Bridge...'
+                  : 'Bridge'}
               </span>
             </button>
           )}

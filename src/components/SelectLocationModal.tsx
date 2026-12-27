@@ -1,25 +1,35 @@
 import React, { useState } from 'react';
 import { LOCATIONS_LIST } from '../data/commoditiesData';
-import { HaulingContract } from '../types';
-import { Compass, MapPin, Search, X, Check, Navigation, Rocket } from 'lucide-react';
+import { HaulingContract, ShowLocationCoord, SystemName } from '../types';
+import { parseAndResolveShowLocation } from '../utils/showLocationParser';
+import { Compass, Search, X, Navigation, Rocket, Crosshair, ClipboardPaste } from 'lucide-react';
 
 interface SelectLocationModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSelectLocation: (locationName: string) => void;
+  onSelectShowLocation?: (coord: ShowLocationCoord) => void;
   contract?: HaulingContract | null;
   currentLocation?: string | null;
+  currentShowLocation?: ShowLocationCoord | null;
+  preferredSystem?: SystemName;
 }
 
 export const SelectLocationModal: React.FC<SelectLocationModalProps> = ({
   isOpen,
   onClose,
   onSelectLocation,
+  onSelectShowLocation,
   contract,
   currentLocation,
+  currentShowLocation,
+  preferredSystem,
 }) => {
   const [search, setSearch] = useState('');
   const [selectedLoc, setSelectedLoc] = useState<string>(currentLocation || 'Starlight Service Station');
+  const [showLocInput, setShowLocInput] = useState('');
+  const [showLocError, setShowLocError] = useState<string | null>(null);
+  const [parsedShowLoc, setParsedShowLoc] = useState<ShowLocationCoord | null>(null);
 
   if (!isOpen) return null;
 
@@ -63,7 +73,43 @@ export const SelectLocationModal: React.FC<SelectLocationModalProps> = ({
     );
   }).slice(0, 30);
 
+  const handleParseShowLoc = (rawText: string) => {
+    setShowLocInput(rawText);
+    if (!rawText.trim()) {
+      setParsedShowLoc(null);
+      setShowLocError(null);
+      return;
+    }
+    const resolved = parseAndResolveShowLocation(rawText, preferredSystem);
+    if (resolved) {
+      setParsedShowLoc(resolved);
+      setShowLocError(null);
+      if (resolved.nearestBodyName) {
+        setSelectedLoc(resolved.nearestBodyName);
+      }
+    } else {
+      setParsedShowLoc(null);
+      setShowLocError('Could not read x, y, z. Copy the /showlocation output from game chat.');
+    }
+  };
+
+  const handlePasteClipboard = async () => {
+    try {
+      const clip = await navigator.clipboard.readText();
+      if (clip) {
+        handleParseShowLoc(clip);
+      }
+    } catch {
+      setShowLocError('Clipboard read blocked—paste manually into the field below.');
+    }
+  };
+
   const handleConfirm = () => {
+    if (parsedShowLoc && onSelectShowLocation) {
+      onSelectShowLocation(parsedShowLoc);
+      onClose();
+      return;
+    }
     if (selectedLoc) {
       onSelectLocation(selectedLoc);
       onClose();
@@ -189,6 +235,49 @@ export const SelectLocationModal: React.FC<SelectLocationModalProps> = ({
             )}
           </div>
 
+          {/* Paste /showlocation Coordinates */}
+          <div className="p-3 rounded-xl bg-[#070d18] border border-amber-500/30 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-[10px] font-mono uppercase tracking-wider text-amber-300 font-bold flex items-center gap-1.5">
+                <Crosshair className="w-3.5 h-3.5" />
+                <span>Paste /showlocation (Exact 3D Coords)</span>
+              </label>
+              <button
+                type="button"
+                onClick={() => void handlePasteClipboard()}
+                className="px-2 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-200 text-[10px] font-mono flex items-center gap-1 cursor-pointer"
+              >
+                <ClipboardPaste className="w-3 h-3" />
+                <span>Paste</span>
+              </button>
+            </div>
+            <input
+              type="text"
+              value={showLocInput}
+              onChange={(e) => handleParseShowLoc(e.target.value)}
+              placeholder="Coordinates: x:12850457093 y:-10042 z:502"
+              className="w-full bg-[#050912] border border-[#1e314f] focus:border-amber-400 rounded-lg px-3 py-1.5 text-[11px] text-white font-mono focus:outline-none"
+            />
+            {showLocError && (
+              <p className="text-[10px] font-mono text-rose-300">{showLocError}</p>
+            )}
+            {parsedShowLoc && (
+              <p className="text-[10px] font-mono text-emerald-300">
+                Matched near <strong>{parsedShowLoc.nearestBodyName || 'Unknown'}</strong>
+                {parsedShowLoc.system ? ` (${parsedShowLoc.system})` : ''}
+                {parsedShowLoc.distanceFromBodyKm !== undefined
+                  ? ` · ${parsedShowLoc.distanceFromBodyKm.toLocaleString()} km`
+                  : ''}
+              </p>
+            )}
+            {!parsedShowLoc && currentShowLocation && (
+              <p className="text-[10px] font-mono text-slate-400">
+                Active `/showlocation`: near <span className="text-slate-200">{currentShowLocation.nearestBodyName}</span>
+                {currentShowLocation.system ? ` (${currentShowLocation.system})` : ''}
+              </p>
+            )}
+          </div>
+
           {/* Current Selection summary */}
           <div className="p-3 rounded-xl bg-[#09101d] border border-teal-500/30 flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -198,7 +287,9 @@ export const SelectLocationModal: React.FC<SelectLocationModalProps> = ({
                   Selected Starting Point:
                 </span>
                 <span className="text-sm font-bold font-mono text-teal-300">
-                  {selectedLoc || 'None selected'}
+                  {parsedShowLoc
+                    ? `${parsedShowLoc.nearestBodyName || selectedLoc} (/showlocation)`
+                    : selectedLoc || 'None selected'}
                 </span>
               </div>
             </div>
