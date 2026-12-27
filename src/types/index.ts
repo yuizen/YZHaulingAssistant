@@ -130,6 +130,10 @@ export interface ContractFusionSummary {
     ocrDestinations: string[];
     bridgeTitle?: string;
   };
+  bridgeIgnoredReason?: 'already_saved' | 'mismatch';
+  ignoredSavedContractName?: string;
+  ignoredBridgeTitle?: string;
+  ignoredBridgeDestination?: string;
 }
 
 export type RouteOptimizationMode = 'density' | 'shortest' | 'internal_first';

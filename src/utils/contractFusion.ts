@@ -1,6 +1,7 @@
 import {
   ContractFusionSummary,
   GameLogDraft,
+  HaulingContract,
   SystemName,
   TelemetryTrackedContract,
 } from '../types';
@@ -179,6 +180,177 @@ export function matchBridgeToGameLogDraft(
   return best;
 }
 
+/**
+ * Generates a short 4-character uppercase identifier badge (e.g. "4F2A") for distinguishing
+ * multiple contracts with the same name/destination without mutating the Star Citizen title.
+ */
+export function getContractShortId(
+  contractOrId?: Pick<HaulingContract, 'id' | 'telemetryContractId' | 'gameLogMissionId'> | string | null
+): string {
+  const raw =
+    typeof contractOrId === 'string'
+      ? contractOrId
+      : contractOrId?.telemetryContractId || contractOrId?.gameLogMissionId || contractOrId?.id || '';
+  const compact = raw.replace(/[^a-z0-9]/gi, '').toUpperCase();
+  if (!compact) return '0000';
+  return compact.slice(-4).padStart(4, '0');
+}
+
+export interface SavedBridgeMatch {
+  contract: HaulingContract;
+  matchedBy: 'id' | 'deadline' | 'title_time' | 'title_destination';
+}
+
+function getContractDestinations(c: HaulingContract): string[] {
+  const out: string[] = [];
+  for (const p of c.payloads || []) {
+    if (p.destinations && p.destinations.length > 0) {
+      for (const d of p.destinations) {
+        if (d.location && d.location.trim()) out.push(d.location.trim());
+      }
+    } else if (p.destination && p.destination.trim()) {
+      out.push(p.destination.trim());
+    }
+  }
+  return out;
+}
+
+/**
+ * Cross-checks an incoming Bridge `trackedContract` against already-saved active contracts
+ * using (1) exact telemetryContractId, (2) deadline timestamp window (±60s),
+ * (3) title + destination + creation time window (≤30m), and (4) title + destination fallback.
+ * Never falsely matches a saved contract that carries a DIFFERENT explicit telemetryContractId.
+ */
+export function findSavedContractForBridge(
+  bridgeContract: TelemetryTrackedContract | null | undefined,
+  existingContracts: HaulingContract[] = [],
+  excludeContractId?: string,
+  nowMs: number = Date.now()
+): SavedBridgeMatch | null {
+  if (!bridgeContract || existingContracts.length === 0) return null;
+
+  const active = existingContracts.filter(
+    (c) => c.status !== 'completed' && (!excludeContractId || c.id !== excludeContractId)
+  );
+  if (active.length === 0) return null;
+
+  const bId = (bridgeContract.contractId || '').trim();
+  const bTitle = normalizeTitle(cleanBridgeTitle(bridgeContract.title));
+  const bObj = parseBridgeObjective(bridgeContract.currentObjectiveText);
+  const bTitleStops = parseBridgeTitleStops(bridgeContract.title);
+  const bDest = normalizeTitle(bObj.destination || bTitleStops.destination);
+  const bEnds = typeof bridgeContract.endsAtUnixMs === 'number' && bridgeContract.endsAtUnixMs > 0
+    ? bridgeContract.endsAtUnixMs
+    : null;
+
+  // 1. Exact unique telemetry contract ID
+  if (bId) {
+    const byId = active.find((c) => c.telemetryContractId && c.telemetryContractId.trim() === bId);
+    if (byId) return { contract: byId, matchedBy: 'id' };
+  }
+
+  // 2. Exact contract deadline match (±60s) when telemetry IDs do not explicitly conflict
+  if (bEnds !== null) {
+    const byDeadline = active.find((c) => {
+      if (bId && c.telemetryContractId && c.telemetryContractId.trim() !== bId) return false;
+      return (
+        typeof c.endsAtUnixMs === 'number' &&
+        c.endsAtUnixMs > 0 &&
+        Math.abs(c.endsAtUnixMs - bEnds) <= 60_000
+      );
+    });
+    if (byDeadline) return { contract: byDeadline, matchedBy: 'deadline' };
+  }
+
+  if (!bTitle) return null;
+
+  // 3. Matching title + destination added recently (≤30m) for contracts lacking telemetryContractId
+  const RECENT_WINDOW_MS = 30 * 60_000;
+  let fallbackTitleDest: HaulingContract | null = null;
+
+  for (const c of active) {
+    // If both have explicit distinct IDs, these are two separate contracts (e.g. 2 Ruin Station hauls)
+    if (bId && c.telemetryContractId && c.telemetryContractId.trim() !== bId) continue;
+
+    const cTitle = normalizeTitle(cleanBridgeTitle(c.name));
+    if (!cTitle || cTitle !== bTitle) continue;
+
+    const cDests = getContractDestinations(c).map(normalizeTitle).filter(Boolean);
+    const destMatches = !bDest || cDests.length === 0 || cDests.includes(bDest);
+    if (!destMatches) continue;
+
+    const createdMs = c.createdAt ? new Date(c.createdAt).getTime() : NaN;
+    if (Number.isFinite(createdMs) && Math.abs(nowMs - createdMs) <= RECENT_WINDOW_MS) {
+      return { contract: c, matchedBy: 'title_time' };
+    }
+    if (!c.telemetryContractId && !fallbackTitleDest) {
+      fallbackTitleDest = c;
+    }
+  }
+
+  // 4. Fallback: saved contract without telemetryContractId matching exact title + destination
+  if (fallbackTitleDest) {
+    return { contract: fallbackTitleDest, matchedBy: 'title_destination' };
+  }
+
+  return null;
+}
+
+/**
+ * Checks whether a live Bridge `trackedContract` represents the same contract as a `Game.log` draft.
+ * Prevents an unrelated/stale Bridge contract (e.g. Ruin Station) from overwriting or duplicating
+ * destinations on a newly accepted Game.log contract (e.g. Rat's Nest).
+ */
+export function doesBridgeMatchGameLogDraft(
+  bridgeContract: TelemetryTrackedContract | null | undefined,
+  draft: GameLogDraft | null | undefined
+): {
+  matches: boolean;
+  reason?: 'id' | 'destination' | 'title';
+  bridgeDestination?: string;
+  draftDestinations?: string[];
+} {
+  if (!bridgeContract || !draft) return { matches: true };
+
+  const bId = normalizeTitle(bridgeContract.contractId);
+  const dKey = normalizeTitle(draft.contractKey);
+  if (bId && dKey && (dKey === bId || dKey.includes(bId) || bId.includes(dKey))) {
+    return { matches: true };
+  }
+
+  const parsedObj = parseBridgeObjective(bridgeContract.currentObjectiveText);
+  const titleStops = parseBridgeTitleStops(bridgeContract.title);
+  const bDestRaw = parsedObj.destination || titleStops.destination;
+  const bDest = normalizeTitle(bDestRaw);
+  const draftDestList = draft.destinations
+    .map((d) => d.location.trim())
+    .filter(Boolean);
+  const draftDestNorms = draftDestList.map(normalizeTitle).filter(Boolean);
+
+  if (bDest && draftDestNorms.length > 0 && !draftDestNorms.includes(bDest)) {
+    return {
+      matches: false,
+      reason: 'destination',
+      bridgeDestination: bDestRaw,
+      draftDestinations: draftDestList,
+    };
+  }
+
+  const bTitle = normalizeTitle(cleanBridgeTitle(bridgeContract.title));
+  const dHasRealTitle = Boolean(draft.name && draft.name.includes('|'));
+  const dTitle = normalizeTitle(cleanBridgeTitle(draft.name));
+  if (bTitle && dHasRealTitle && dTitle && bTitle !== dTitle) {
+    return {
+      matches: false,
+      reason: 'title',
+      bridgeDestination: bDestRaw,
+      draftDestinations: draftDestList,
+    };
+  }
+
+  return { matches: true };
+}
+
 export interface FusedInitialForm {
   name: string;
   payout: number | '';
@@ -203,17 +375,54 @@ export function fuseInitialContractForm(params: {
   bridgeSystem?: SystemName;
   gameLogDraft?: GameLogDraft | null;
   availableGameLogDrafts?: GameLogDraft[];
+  existingContracts?: HaulingContract[];
+  excludeContractId?: string;
+  forceUseBridge?: boolean;
 }): FusedInitialForm {
-  const { bridgeContract, bridgeSystem, availableGameLogDrafts = [] } = params;
-  const matchedDraft =
-    params.gameLogDraft || matchBridgeToGameLogDraft(bridgeContract, availableGameLogDrafts);
+  const {
+    bridgeContract,
+    bridgeSystem,
+    availableGameLogDrafts = [],
+    existingContracts = [],
+    excludeContractId,
+    forceUseBridge = false,
+  } = params;
+
+  const savedMatch =
+    !forceUseBridge && bridgeContract
+      ? findSavedContractForBridge(bridgeContract, existingContracts, excludeContractId)
+      : null;
+
+  const candidateDraft =
+    params.gameLogDraft ||
+    (!savedMatch ? matchBridgeToGameLogDraft(bridgeContract, availableGameLogDrafts) : null);
+
+  const draftCompat =
+    !forceUseBridge && bridgeContract && candidateDraft && !savedMatch
+      ? doesBridgeMatchGameLogDraft(bridgeContract, candidateDraft)
+      : { matches: true };
+
+  const shouldIgnoreBridge = Boolean(bridgeContract && (savedMatch || !draftCompat.matches));
+  const effectiveBridge = shouldIgnoreBridge ? null : bridgeContract;
+  const matchedDraft = candidateDraft;
+
+  const ignoredTitle = shouldIgnoreBridge ? cleanBridgeTitle(bridgeContract?.title) || undefined : undefined;
+  const ignoredDest = shouldIgnoreBridge
+    ? parseBridgeObjective(bridgeContract?.currentObjectiveText).destination ||
+      parseBridgeTitleStops(bridgeContract?.title).destination
+    : undefined;
+  const bridgeIgnoredReason: ContractFusionSummary['bridgeIgnoredReason'] = savedMatch
+    ? 'already_saved'
+    : !draftCompat.matches
+    ? 'mismatch'
+    : undefined;
 
   const hasBridge = Boolean(
-    bridgeContract &&
-      (bridgeContract.title ||
-        bridgeContract.currentObjectiveText ||
-        bridgeContract.giverName ||
-        bridgeContract.contractId)
+    effectiveBridge &&
+      (effectiveBridge.title ||
+        effectiveBridge.currentObjectiveText ||
+        effectiveBridge.giverName ||
+        effectiveBridge.contractId)
   );
   const hasLog = Boolean(matchedDraft);
 
@@ -223,19 +432,30 @@ export function fuseInitialContractForm(params: {
       payout: '',
       commodity: 'Carbon',
       totalSCU: '',
-      system: bridgeSystem,
+      system: undefined,
       pickups: [{ location: '', scu: '', commodity: 'Carbon' }],
       destinations: [{ location: '', scu: '', commodity: 'Carbon' }],
       matchedGameLogDraft: null,
-      fusionSummary: null,
+      fusionSummary: bridgeIgnoredReason
+        ? {
+            mode: 'ocr',
+            keptFromBridge: [],
+            keptFromGameLog: [],
+            filledFromOcr: [],
+            bridgeIgnoredReason,
+            ignoredSavedContractName: savedMatch?.contract.name,
+            ignoredBridgeTitle: ignoredTitle,
+            ignoredBridgeDestination: ignoredDest,
+          }
+        : null,
     };
   }
 
   const keptFromBridge: string[] = [];
   const keptFromGameLog: string[] = [];
-  const obj = parseBridgeObjective(bridgeContract?.currentObjectiveText);
-  const titleStops = parseBridgeTitleStops(bridgeContract?.title);
-  const cleanedBridgeTitle = cleanBridgeTitle(bridgeContract?.title);
+  const obj = parseBridgeObjective(effectiveBridge?.currentObjectiveText);
+  const titleStops = parseBridgeTitleStops(effectiveBridge?.title);
+  const cleanedBridgeTitle = cleanBridgeTitle(effectiveBridge?.title);
 
   // Title: Bridge (cleaned of [Rep] tags) > Game.log
   let name = '';
@@ -249,20 +469,20 @@ export function fuseInitialContractForm(params: {
 
   // Optional future Bridge payout (SC 5.0 types.proto does not send upfront reward today)
   let payout: number | '' = '';
-  if (bridgeContract?.payout && bridgeContract.payout > 0) {
-    payout = bridgeContract.payout;
-    keptFromBridge.push(`Payout (${bridgeContract.payout.toLocaleString()} aUEC)`);
+  if (effectiveBridge?.payout && effectiveBridge.payout > 0) {
+    payout = effectiveBridge.payout;
+    keptFromBridge.push(`Payout (${effectiveBridge.payout.toLocaleString()} aUEC)`);
   }
 
   // Giver name from Bridge
-  if (bridgeContract?.giverName) {
-    keptFromBridge.push(`Giver (${bridgeContract.giverName})`);
+  if (effectiveBridge?.giverName) {
+    keptFromBridge.push(`Giver (${effectiveBridge.giverName})`);
   }
 
   // System from Bridge location or title stop
-  const resolvedSystem = bridgeSystem || titleStops.system || matchedDraft?.system;
-  if (bridgeSystem || titleStops.system) {
-    keptFromBridge.push(`System (${bridgeSystem || titleStops.system})`);
+  const resolvedSystem = (hasBridge ? bridgeSystem : undefined) || titleStops.system || matchedDraft?.system;
+  if ((hasBridge && bridgeSystem) || titleStops.system) {
+    keptFromBridge.push(`System (${(hasBridge ? bridgeSystem : undefined) || titleStops.system})`);
   } else if (matchedDraft?.system) {
     keptFromGameLog.push(`System (${matchedDraft.system})`);
   }
@@ -288,13 +508,13 @@ export function fuseInitialContractForm(params: {
   }
 
   // Objective progress counter & contract ID & deadline from Bridge
-  if (typeof bridgeContract?.objectivesTotal === 'number' && bridgeContract.objectivesTotal > 0) {
-    keptFromBridge.push(`Obj ${bridgeContract.objectivesCompleted ?? 0}/${bridgeContract.objectivesTotal}`);
+  if (typeof effectiveBridge?.objectivesTotal === 'number' && effectiveBridge.objectivesTotal > 0) {
+    keptFromBridge.push(`Obj ${effectiveBridge.objectivesCompleted ?? 0}/${effectiveBridge.objectivesTotal}`);
   }
-  if (bridgeContract?.contractId) {
+  if (effectiveBridge?.contractId) {
     keptFromBridge.push('ID');
   }
-  if (bridgeContract?.endsAtUnixMs) {
+  if (effectiveBridge?.endsAtUnixMs) {
     keptFromBridge.push('Deadline');
   }
 
@@ -343,15 +563,17 @@ export function fuseInitialContractForm(params: {
       const emptyIdx = destinations.findIndex((d) => !d.location.trim());
       if (emptyIdx >= 0) {
         destinations[emptyIdx] = { ...destinations[emptyIdx], location: bridgeDest };
-      } else {
+        keptFromBridge.push(`Destination (${bridgeDest})`);
+      } else if (destinations.length === 0) {
         destinations.push({
           location: bridgeDest,
           scu: typeof totalSCU === 'number' ? totalSCU : '',
           commodity,
         });
+        keptFromBridge.push(`Destination (${bridgeDest})`);
       }
-      keptFromBridge.push(`Destination (${bridgeDest})`);
-    } else if (bridgeDest) {
+      // Never append a conflicting Bridge destination onto an already-named Game.log stop list
+    } else {
       keptFromBridge.push(`Destination (${bridgeDest})`);
     }
   }
@@ -368,32 +590,47 @@ export function fuseInitialContractForm(params: {
     commodity,
     totalSCU,
     system: resolvedSystem,
-    giverName: bridgeContract?.giverName,
+    giverName: effectiveBridge?.giverName,
     pickups,
     destinations,
     matchedGameLogDraft: matchedDraft,
-    endsAtUnixMs: bridgeContract?.endsAtUnixMs ?? undefined,
-    telemetryContractId: bridgeContract?.contractId,
+    endsAtUnixMs: effectiveBridge?.endsAtUnixMs ?? undefined,
+    telemetryContractId: effectiveBridge?.contractId,
     fusionSummary: {
       mode,
       keptFromBridge: Array.from(new Set(keptFromBridge)),
       keptFromGameLog: Array.from(new Set(keptFromGameLog)),
       filledFromOcr: [],
       matchedMissionId: matchedDraft?.missionId,
-      matchedTelemetryId: bridgeContract?.contractId,
+      matchedTelemetryId: effectiveBridge?.contractId,
+      bridgeIgnoredReason,
+      ignoredSavedContractName: savedMatch?.contract.name,
+      ignoredBridgeTitle: ignoredTitle,
+      ignoredBridgeDestination: ignoredDest,
     },
   };
 }
 
 /**
- * 3-way OCR merge preserving priority: Bridge Telemetry > Game.log > OCR.
+ * 3-way OCR merge preserving priority: Bridge Telemetry > Game.log > OCR,
+ * skipping Bridge when it matches an already-saved contract or conflicts with the Game.log draft.
  */
 export function fuseOcrWithSources(params: {
   ocr: ParsedContractOCR;
   bridgeContract?: TelemetryTrackedContract | null;
   gameLogDraft?: GameLogDraft | null;
+  existingContracts?: HaulingContract[];
+  excludeContractId?: string;
+  forceUseBridge?: boolean;
 }): { merged: ParsedContractOCR; fusionSummary: ContractFusionSummary } {
-  const { ocr, bridgeContract, gameLogDraft } = params;
+  const {
+    ocr,
+    bridgeContract,
+    gameLogDraft,
+    existingContracts = [],
+    excludeContractId,
+    forceUseBridge = false,
+  } = params;
   const keptFromBridge: string[] = [];
   const keptFromGameLog: string[] = [];
   const filledFromOcr: string[] = [];
@@ -420,8 +657,17 @@ export function fuseOcrWithSources(params: {
     }
   }
 
-  // Layer authoritative Bridge fields on top (only when bridgeContract is present)
-  if (bridgeContract) {
+  const savedMatch =
+    !forceUseBridge && bridgeContract
+      ? findSavedContractForBridge(bridgeContract, existingContracts, excludeContractId)
+      : null;
+  const draftCompat =
+    !forceUseBridge && bridgeContract && gameLogDraft && !savedMatch
+      ? doesBridgeMatchGameLogDraft(bridgeContract, gameLogDraft)
+      : { matches: true };
+
+  // Layer authoritative Bridge fields on top only when bridgeContract is valid & compatible
+  if (bridgeContract && !savedMatch && draftCompat.matches) {
     const obj = parseBridgeObjective(bridgeContract.currentObjectiveText);
     const titleStops = parseBridgeTitleStops(bridgeContract.title);
     const cleanedTitle = cleanBridgeTitle(bridgeContract.title);
@@ -546,6 +792,17 @@ export function fuseOcrWithSources(params: {
     };
   }
 
+  const ignoredReason: ContractFusionSummary['bridgeIgnoredReason'] = savedMatch
+    ? 'already_saved'
+    : bridgeContract && !draftCompat.matches
+    ? 'mismatch'
+    : undefined;
+  const ignoredTitle = ignoredReason ? cleanBridgeTitle(bridgeContract?.title) || undefined : undefined;
+  const ignoredDest = ignoredReason
+    ? parseBridgeObjective(bridgeContract?.currentObjectiveText).destination ||
+      parseBridgeTitleStops(bridgeContract?.title).destination
+    : undefined;
+
   return {
     merged: working,
     fusionSummary: {
@@ -554,6 +811,10 @@ export function fuseOcrWithSources(params: {
       keptFromGameLog,
       filledFromOcr,
       matchedMissionId: gameLogDraft?.missionId,
+      bridgeIgnoredReason: ignoredReason,
+      ignoredSavedContractName: savedMatch?.contract.name,
+      ignoredBridgeTitle: ignoredTitle,
+      ignoredBridgeDestination: ignoredDest,
     },
   };
 }

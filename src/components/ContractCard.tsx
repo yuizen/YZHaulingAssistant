@@ -8,6 +8,7 @@ import {
   getContractDeliverySummary,
 } from '../utils/cargoMath';
 import { getCargoElevatorType, getCargoElevatorLabel, getCargoElevatorTooltip } from '../data/commoditiesData';
+import { getContractShortId } from '../utils/contractFusion';
 import { Rocket, Edit3, Trash2, CheckCircle2, RotateCcw, Check, Compass, Box } from 'lucide-react';
 
 interface ContractCardProps {
@@ -87,8 +88,14 @@ export const ContractCard: React.FC<ContractCardProps> = React.memo(({
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-4 border-b border-[#14233a]">
         <div className="space-y-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <h3 className="font-scifi text-lg font-bold text-white tracking-wide">
-              {contract.name}
+            <h3 className="font-scifi text-lg font-bold text-white tracking-wide flex items-center gap-2 flex-wrap">
+              <span>{contract.name}</span>
+              <span
+                title={`Contract ID: ${contract.telemetryContractId || contract.gameLogMissionId || contract.id}`}
+                className="text-[10px] font-mono font-semibold text-slate-400 bg-[#0d192b] border border-[#1d3252] px-1.5 py-0.5 rounded tracking-wider"
+              >
+                #{getContractShortId(contract)}
+              </span>
             </h3>
             <span
               className={`text-[10px] font-mono px-2 py-0.5 rounded font-bold uppercase tracking-wider ${

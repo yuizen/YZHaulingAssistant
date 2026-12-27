@@ -5,6 +5,7 @@ import { LOCATIONS_LIST, getCargoElevatorType, getCargoElevatorLabel, getCargoEl
 import { getShipHaulingCapacity, getShipVaultCapacity, getShipManualOnlyCapacity } from '../data/shipsData';
 import { ContractCard } from './ContractCard';
 import { CalculatorGridPlanner } from './CalculatorGridPlanner';
+import { cleanBridgeTitle, doesBridgeMatchGameLogDraft, findSavedContractForBridge } from '../utils/contractFusion';
 import {
   Package,
   MapPin,
@@ -563,7 +564,14 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
       {pendingGameLogDrafts && pendingGameLogDrafts.length > 0 && onAcceptGameLogDraft && (() => {
         const latestDraft = pendingGameLogDrafts[0];
         const liveTC = telemetryBridgeState?.trackedContract;
-        const hasBridgeTC = Boolean(liveTC && (liveTC.title || liveTC.currentObjectiveText));
+        const savedBridgeMatch = liveTC ? findSavedContractForBridge(liveTC, contracts) : null;
+        const draftBridgeMatch = liveTC ? doesBridgeMatchGameLogDraft(liveTC, latestDraft) : { matches: false };
+        const hasBridgeTC = Boolean(
+          liveTC &&
+            (liveTC.title || liveTC.currentObjectiveText) &&
+            !savedBridgeMatch &&
+            draftBridgeMatch.matches
+        );
         const destSummary = latestDraft.destinations
           .filter((d) => d.location)
           .map((d) => d.location)
@@ -580,7 +588,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                 <span className={`font-bold uppercase tracking-wider text-[11px] ${hasBridgeTC ? 'text-cyan-300' : 'text-emerald-300'}`}>
                   {hasBridgeTC ? 'Bridge + Game.log Contract Ready' : 'Contract Accepted in Game.log'}
                 </span>
-                {liveTC?.giverName && (
+                {hasBridgeTC && liveTC?.giverName && (
                   <span className="text-[10px] px-2 py-0.5 rounded bg-[#0c212c] border border-cyan-500/30 text-teal-200">
                     {liveTC.giverName}
                   </span>
@@ -592,14 +600,16 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                 )}
               </div>
               <div className="text-white font-semibold truncate">
-                {(liveTC?.title || latestDraft.name).replace(/\s*\[[^\]]*\brep\b[^\]]*\]\s*/gi, ' ').replace(/\s+/g, ' ').trim()}
+                {hasBridgeTC && liveTC?.title
+                  ? cleanBridgeTitle(liveTC.title)
+                  : cleanBridgeTitle(latestDraft.name)}
               </div>
               <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-x-2">
                 {latestDraft.system && <span className="text-amber-300">{latestDraft.system}</span>}
                 {latestDraft.commodity && <span className="text-teal-300">{latestDraft.commodity}</span>}
                 {latestDraft.totalSCU ? <span>{latestDraft.totalSCU} SCU</span> : <span>SCU unconfirmed</span>}
                 {destSummary && <span>→ {destSummary}</span>}
-                {typeof liveTC?.objectivesTotal === 'number' && liveTC.objectivesTotal > 0 && (
+                {hasBridgeTC && typeof liveTC?.objectivesTotal === 'number' && liveTC.objectivesTotal > 0 && (
                   <span className="text-cyan-300">
                     Obj {liveTC.objectivesCompleted ?? 0}/{liveTC.objectivesTotal}
                   </span>

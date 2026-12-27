@@ -17,12 +17,39 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: 'v1.9.24',
+    date: 'Release 1.9.24',
+    title: 'Saved-Contract Cross-Check, Unique ID Badges & Single-Destination Guard',
+    summary:
+      'Cross-checked Bridge trackedContract against already-saved contracts (by unique ID, deadline window, and creation time), stopped unrelated Bridge contracts from appending a second destination onto Game.log drafts, and added short #XXXX identifier badges to distinguish duplicate routes.',
+    isLatest: true,
+    entries: [
+      {
+        category: 'fix',
+        title: 'Skip Already-Saved Bridge Contracts',
+        description:
+          'Added findSavedContractForBridge matching exact telemetryContractId, deadline timestamp (±60s), and recent title/destination creation time (≤30m) so tracked contracts already in your manifest are not duplicated.',
+      },
+      {
+        category: 'fix',
+        title: 'Prevent Mismatched Bridge From Adding a 2nd Destination',
+        description:
+          'Added doesBridgeMatchGameLogDraft guard across the prompt banner, Add Contract modal, and OCR fusion, and removed blind destination appending when Game.log already has a named stop.',
+      },
+      {
+        category: 'ui',
+        title: 'Unique Short #XXXX Contract ID Badges',
+        description:
+          'Displayed a compact 4-character identifier badge beside saved contract titles and Bridge tracked titles so multiple hauls to the same station stay distinct without altering the Star Citizen title.',
+      },
+    ],
+  },
+  {
     version: 'v1.9.23',
     date: 'Release 1.9.23',
     title: 'Fix Stale Ruin Station Destination & Add Contract Mismatch Guard',
     summary:
       'Fixed stale Bridge contract titles sticking across contract switches, normalized curly/missing apostrophes for Rat\'s Nest, prevented false Game.log ToRuin hints from overriding real destinations, and added a clear mismatch warning with one-click screenshot switching.',
-    isLatest: true,
     entries: [
       {
         category: 'fix',

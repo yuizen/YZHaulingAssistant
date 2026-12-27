@@ -4,7 +4,7 @@ import { COMMODITIES_LIST, LOCATIONS_LIST, getCargoElevatorType, getCargoElevato
 import { getShipHaulingCapacity, getShipVaultCapacity, getShipManualOnlyCapacity } from '../data/shipsData';
 import { calculateContainerBreakdown } from '../utils/cargoMath';
 import { findMatchingGameLogDraft } from '../utils/gameLogParser';
-import { cleanBridgeTitle, fuseInitialContractForm, fuseOcrWithSources, matchBridgeToGameLogDraft } from '../utils/contractFusion';
+import { cleanBridgeTitle, fuseInitialContractForm, fuseOcrWithSources, getContractShortId, matchBridgeToGameLogDraft } from '../utils/contractFusion';
 import type { ParsedContractOCR } from '../utils/tesseractOcr';
 import { X, Camera, Upload, Plus, Trash2, Check, Search, Sparkles, MapPin, Divide, Lock, Unlock, FileText, AlertTriangle, ChevronDown, ChevronUp, Radio, PlugZap, RefreshCw } from 'lucide-react';
 
@@ -137,12 +137,15 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
   }, [isOpen]);
 
   // Helper to apply unified Bridge + Game.log fusion on open or explicit user Re-sync
-  const applyLiveFusionToForm = (preserveUserPayout: boolean) => {
+  const applyLiveFusionToForm = (preserveUserPayout: boolean, forceUseBridge = false) => {
     const fused = fuseInitialContractForm({
       bridgeContract: telemetryContract,
       bridgeSystem,
       gameLogDraft,
       availableGameLogDrafts,
+      existingContracts,
+      excludeContractId: contractToEdit?.id,
+      forceUseBridge,
     });
     const ts = Date.now();
     setName(fused.name);
@@ -282,6 +285,8 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
     totalSCUInput,
     pickups,
     destinations,
+    existingContracts,
+    contractToEditId: contractToEdit?.id,
   });
   liveCtxRef.current = {
     telemetryContract,
@@ -295,6 +300,8 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
     totalSCUInput,
     pickups,
     destinations,
+    existingContracts,
+    contractToEditId: contractToEdit?.id,
   };
 
   // Global paste handler (Ctrl+V) when modal is open — always calls latest handler via ref
@@ -352,23 +359,26 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
         ocr: parsed,
         bridgeContract: liveBridge,
         gameLogDraft: matchedDraft,
+        existingContracts: ctx.existingContracts,
+        excludeContractId: ctx.contractToEditId,
       });
 
+      const usedBridge = nextSummary.mode === 'both' || nextSummary.mode === 'bridge';
       const hasBridgeOrLog = Boolean(
-        (liveBridge && (liveBridge.title || liveBridge.currentObjectiveText || liveBridge.giverName || liveBridge.contractId)) ||
+        (usedBridge && liveBridge && (liveBridge.title || liveBridge.currentObjectiveText || liveBridge.giverName || liveBridge.contractId)) ||
           matchedDraft
       );
 
-      // Enforce strict priority: Bridge > Game.log > Existing non-empty form value > OCR
+      // Enforce strict priority: active Bridge > Game.log > Existing non-empty form value > OCR
       const hasExistingName = ctx.name.trim().length > 0;
       const finalName =
-        (liveBridge?.title && liveBridge.title.trim()) || (matchedDraft?.name && matchedDraft.name.trim())
+        (usedBridge && liveBridge?.title && liveBridge.title.trim()) || (matchedDraft?.name && matchedDraft.name.trim())
           ? merged.name
           : hasExistingName
           ? ctx.name
           : merged.name;
 
-      const hasBridgePayout = Boolean(liveBridge?.payout && liveBridge.payout > 0);
+      const hasBridgePayout = Boolean(usedBridge && liveBridge?.payout && liveBridge.payout > 0);
       const hasManualPayout = ctx.payoutSource === 'manual' && typeof ctx.payout === 'number' && ctx.payout > 0;
       const finalPayout = hasBridgePayout
         ? liveBridge!.payout!
@@ -402,9 +412,15 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
 
       setActiveGameLogDraft(matchedDraft);
       setFusionSummary(finalSummary);
-      if (liveBridge?.contractId) setMatchedTelemetryId(liveBridge.contractId);
-      if (liveBridge?.giverName) setFusedGiverName(liveBridge.giverName);
-      if (liveBridge?.endsAtUnixMs) setFusedEndsAtUnixMs(liveBridge.endsAtUnixMs);
+      if (usedBridge) {
+        if (liveBridge?.contractId) setMatchedTelemetryId(liveBridge.contractId);
+        if (liveBridge?.giverName) setFusedGiverName(liveBridge.giverName);
+        if (liveBridge?.endsAtUnixMs) setFusedEndsAtUnixMs(liveBridge.endsAtUnixMs);
+      } else {
+        setMatchedTelemetryId(undefined);
+        setFusedGiverName(undefined);
+        setFusedEndsAtUnixMs(undefined);
+      }
 
       applyScannedContractData({
         ...merged,
@@ -953,6 +969,11 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                   {telemetryContract.title && (
                     <div className="text-slate-200 truncate" title={cleanBridgeTitle(telemetryContract.title)}>
                       Tracked: {cleanBridgeTitle(telemetryContract.title)}
+                      {telemetryContract.contractId && (
+                        <span className="ml-1.5 text-[9px] text-teal-300/90 bg-[#0d1f30] border border-teal-500/30 px-1 py-0.2 rounded">
+                          #{getContractShortId(telemetryContract.contractId)}
+                        </span>
+                      )}
                     </div>
                   )}
                   {telemetryContract.currentObjectiveText ? (
@@ -963,6 +984,42 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                     <div className="text-slate-500 italic">
                       No active HUD objective text sent by game yet (current_objective unset)
                     </div>
+                  )}
+                </div>
+              )}
+
+              {fusionSummary?.bridgeIgnoredReason && (
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[10px] bg-amber-950/45 border border-amber-500/50 rounded-lg px-2.5 py-2 text-amber-200">
+                  <div className="flex items-start gap-1.5 min-w-0">
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                    <span>
+                      {fusionSummary.bridgeIgnoredReason === 'already_saved' ? (
+                        <>
+                          Bridge is tracking an already-saved contract{' '}
+                          <strong className="text-white">
+                            {fusionSummary.ignoredSavedContractName || fusionSummary.ignoredBridgeTitle || 'in manifest'}
+                          </strong>
+                          . Ignored to avoid duplicating it.
+                        </>
+                      ) : (
+                        <>
+                          Bridge is tracking a different contract{' '}
+                          <strong className="text-white">
+                            {fusionSummary.ignoredBridgeTitle || fusionSummary.ignoredBridgeDestination}
+                          </strong>
+                          . Ignored so it won&apos;t mix destinations with this Game.log contract.
+                        </>
+                      )}
+                    </span>
+                  </div>
+                  {!contractToEdit && telemetryContract && (
+                    <button
+                      type="button"
+                      onClick={() => applyLiveFusionToForm(payoutSource === 'manual', true)}
+                      className="shrink-0 px-2.5 py-1 rounded bg-amber-400 hover:bg-amber-300 text-[#1b1202] font-bold cursor-pointer transition-colors"
+                    >
+                      Use Bridge Anyway
+                    </button>
                   )}
                 </div>
               )}
