@@ -13,6 +13,7 @@ import { STARMAP_SYSTEMS } from '../data/starmapData';
 import { getCargoElevatorType, getCargoElevatorLabel, getCargoElevatorTooltip, findLocationEntry } from '../data/commoditiesData';
 import { getDistanceGmFromCoordToNode } from '../utils/showLocationParser';
 import { makeLegCacheKey } from '../utils/telemetryMapper';
+import { formatQtCountdown, formatQtDistance } from '../utils/qtTelemetry';
 import {
   SHIPS_PRESETS,
   getShipBays,
@@ -1120,13 +1121,13 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
           <p className="text-xs tracking-widest text-slate-400 font-mono mt-0.5">
             STAR CITIZEN · VERSEGUIDE ORBITAL RADII &amp; QUANTUM TRAVEL TELEMETRY
             {liveQuantumTravel?.state === 'TRAVELING' && liveQuantumTravel.destinationName && (
-              <span className="ml-2 text-amber-300 font-bold">
+              <span className="ml-2 text-amber-300 font-bold tabular-nums">
                 · QT → {liveQuantumTravel.destinationName}
-                {liveQuantumTravel.remainingDistanceM
-                  ? ` (${(liveQuantumTravel.remainingDistanceM / 1e9).toFixed(1)} GM)`
+                {typeof liveQuantumTravel.remainingDistanceM === 'number'
+                  ? ` (${formatQtDistance(liveQuantumTravel.remainingDistanceM)})`
                   : ''}
-                {liveQuantumTravel.etaSeconds
-                  ? ` · ${Math.round(liveQuantumTravel.etaSeconds)}s`
+                {typeof liveQuantumTravel.etaSeconds === 'number'
+                  ? ` · ${formatQtCountdown(liveQuantumTravel.etaSeconds)}`
                   : ''}
               </span>
             )}

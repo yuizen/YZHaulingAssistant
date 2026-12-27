@@ -17,12 +17,33 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: 'v1.9.25',
+    date: 'Release 1.9.25',
+    title: 'Live Quantum Travel Countdown & Decreasing Distance HUD',
+    summary:
+      'Added a global Quantum Travel HUD bar with smooth 10 Hz ETA countdown (MM:SS), auto-scaling decreasing distance (Gm → Mm → km), derived speed (% c), and a leg progress bar across all tabs.',
+    isLatest: true,
+    entries: [
+      {
+        category: 'feature',
+        title: 'Global Live Quantum Travel HUD',
+        description:
+          'Mounted a compact Quantum Travel bar above the active workspace during ALIGNING, TRAVELING, and COOLDOWN states with live ETA countdown, distance remaining, speed, and 0–100% progress bar.',
+      },
+      {
+        category: 'improvement',
+        title: 'Smooth Interpolation & Auto-Scaling Distance Units',
+        description:
+          'Interpolated distance and ETA between 1–2 Hz bridge frames, snapped on every fresh telemetry packet, and auto-scaled distance from Gm down through Mm, km, and m as you approach the destination.',
+      },
+    ],
+  },
+  {
     version: 'v1.9.24',
     date: 'Release 1.9.24',
     title: 'Saved-Contract Cross-Check, Unique ID Badges & Single-Destination Guard',
     summary:
       'Cross-checked Bridge trackedContract against already-saved contracts (by unique ID, deadline window, and creation time), stopped unrelated Bridge contracts from appending a second destination onto Game.log drafts, and added short #XXXX identifier badges to distinguish duplicate routes.',
-    isLatest: true,
     entries: [
       {
         category: 'fix',

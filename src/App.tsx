@@ -8,6 +8,7 @@ import {
 } from './utils/cargoMath';
 import { Sidebar, AppTab } from './components/Sidebar';
 import { HaulingView } from './components/HaulingView';
+import { QuantumTravelHud } from './components/QuantumTravelHud';
 import { getStoredNavTimerElapsedSec, getStoredNavTimerStartIso, resetStoredNavTimer } from './components/RouteMissionTimer';
 import { useGameLogSync } from './hooks/useGameLogSync';
 import { useTelemetryBridge } from './hooks/useTelemetryBridge';
@@ -634,6 +635,7 @@ export default function App() {
       {/* Main Viewport Workspace */}
       <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 bg-gradient-to-b from-[#090f1d] to-[#060913]">
         <div className="w-full max-w-[1480px] mx-auto pb-16">
+          <QuantumTravelHud quantumTravel={bridgeState.quantumTravel} />
           {activeTab === 'hauling' && (
             <HaulingView
               contracts={contracts}

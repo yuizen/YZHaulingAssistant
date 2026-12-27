@@ -83,6 +83,7 @@ export function useTelemetryBridge(options: UseTelemetryBridgeOptions = {}) {
   const lastShowLocKeyRef = useRef<string | undefined>(undefined);
   const sessionUecStartRef = useRef<number | undefined>(undefined);
   const lastQtCaptureRef = useRef<{ dest: string; captured: boolean }>({ dest: '', captured: false });
+  const qtLegStartRef = useRef<{ dest: string; initialDistanceM: number }>({ dest: '', initialDistanceM: 0 });
   const optionsRef = useRef<UseTelemetryBridgeOptions>(options);
   optionsRef.current = options;
 
@@ -208,8 +209,35 @@ export function useTelemetryBridge(options: UseTelemetryBridgeOptions = {}) {
           }
         }
 
-        // Capture real in-game QT leg distance once when TRAVELING begins
+        // Track QT leg start distance so the live HUD can render an accurate 0–100% progress bar
         const qt = snap.quantumTravel;
+        let nextQuantumTravel = qt;
+        const nowMs = Date.now();
+        if (qt && qt.state === 'TRAVELING') {
+          const destKey = (qt.destinationName || '').trim().toLowerCase();
+          if (qt.remainingDistanceM && qt.remainingDistanceM > 0) {
+            if (qtLegStartRef.current.dest !== destKey || qtLegStartRef.current.initialDistanceM <= 0) {
+              qtLegStartRef.current = { dest: destKey, initialDistanceM: qt.remainingDistanceM };
+            } else if (qt.remainingDistanceM > qtLegStartRef.current.initialDistanceM) {
+              qtLegStartRef.current.initialDistanceM = qt.remainingDistanceM;
+            }
+          }
+          nextQuantumTravel = {
+            ...qt,
+            updatedAtMs: nowMs,
+            initialDistanceM:
+              qtLegStartRef.current.dest === destKey && qtLegStartRef.current.initialDistanceM > 0
+                ? qtLegStartRef.current.initialDistanceM
+                : qt.remainingDistanceM,
+          };
+        } else if (qt) {
+          if (qt.state === 'IDLE' || qt.state === 'OFF') {
+            qtLegStartRef.current = { dest: '', initialDistanceM: 0 };
+          }
+          nextQuantumTravel = { ...qt, updatedAtMs: nowMs };
+        }
+
+        // Capture real in-game QT leg distance once when TRAVELING begins
         if (qt && qt.state === 'TRAVELING' && qt.destinationName && qt.remainingDistanceM && qt.remainingDistanceM > 0) {
           if (!lastQtCaptureRef.current.captured || lastQtCaptureRef.current.dest !== qt.destinationName) {
             lastQtCaptureRef.current = { dest: qt.destinationName, captured: true };
@@ -297,7 +325,7 @@ export function useTelemetryBridge(options: UseTelemetryBridgeOptions = {}) {
             uecBalance: snap.uecBalance ?? prev.uecBalance,
             sessionUecStart: sessionUecStartRef.current,
             sessionUecDelta: uecDelta ?? prev.sessionUecDelta,
-            quantumTravel: snap.quantumTravel !== undefined ? snap.quantumTravel : prev.quantumTravel,
+            quantumTravel: nextQuantumTravel !== undefined ? nextQuantumTravel : prev.quantumTravel,
             trackedContract: nextTracked,
             showLocation: resolvedShowLoc ?? prev.showLocation,
           };
