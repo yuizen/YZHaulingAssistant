@@ -30,6 +30,7 @@ export const COMMODITIES_LIST: string[] = [
   'Medical Supplies',
   'Neon',
   'Nitrogen',
+  'Potassium',
   'Processed Food',
   'Prota',
   'Quartz',

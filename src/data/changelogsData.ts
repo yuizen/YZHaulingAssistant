@@ -17,12 +17,39 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: 'v1.9.20',
+    date: 'Release 1.9.20',
+    title: 'Optional Game.log Live Sync & OCR Cross-Check',
+    summary:
+      'Added an optional browser-native Game.log integration that explains unlocked features upfront, prompts to pre-fill newly accepted hauling contracts, preserves verified Game.log fields during OCR cross-checks, and keeps all existing features working unchanged if declined.',
+    isLatest: true,
+    entries: [
+      {
+        category: 'feature',
+        title: 'Optional Game.log Live Sync & Opt-In Modal',
+        description:
+          'Read StarCitizen\\LIVE\\Game.log locally via Chrome/Edge File System Access API (with universal Snapshot file fallback) to track shard, star system, station inventory opens, freight elevator states, and newly accepted contracts.',
+      },
+      {
+        category: 'feature',
+        title: 'Contract Accepted Prompt & Add Contract Pre-Fill',
+        description:
+          'Automatically detects Contract Accepted and SCU objective notifications in real time and prompts to open Add Contract pre-filled with verified title, commodity, total SCU, and known station slots.',
+      },
+      {
+        category: 'improvement',
+        title: 'Non-Destructive Game.log + OCR Cross-Check Merge',
+        description:
+          'Scanning or Ctrl+V pasting a mobiGlas screenshot preserves authoritative Game.log fields and only fills missing fields such as aUEC payout, Max SCU Crate, and per-stop pickup splits.',
+      },
+    ],
+  },
+  {
     version: 'v1.9.19',
     date: 'Release 1.9.19',
     title: 'Tesseract OCR Accuracy Upgrade, Bundle Optimization & JSON Backup',
     summary:
       'Upgraded the local Tesseract OCR pipeline for ultrawide monitors and multi-stop SCU extraction, stripped ~23 MB of unused assets and dead dependencies, split entry chunks with Cloudflare cache headers, and added JSON backup export/import.',
-    isLatest: true,
     entries: [
       {
         category: 'improvement',

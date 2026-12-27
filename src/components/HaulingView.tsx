@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useCallback } from 'react';
-import { HaulingContract, ShipPreset } from '../types';
+import { GameLogDraft, GameLogTelemetryState, HaulingContract, ShipPreset } from '../types';
 import { formatAuec, formatDurationHMS, getManifestMetrics, calculateContainerBreakdown } from '../utils/cargoMath';
 import { LOCATIONS_LIST, getCargoElevatorType, getCargoElevatorLabel, getCargoElevatorTooltip, getStationOperationalInfo } from '../data/commoditiesData';
 import { getShipHaulingCapacity, getShipVaultCapacity, getShipManualOnlyCapacity } from '../data/shipsData';
@@ -26,6 +26,7 @@ import {
   Download,
   Upload,
   CheckCircle2,
+  Radio,
 } from 'lucide-react';
 
 // Static telemetry precomputed once at module load
@@ -70,6 +71,12 @@ interface HaulingViewProps {
   onCompleteContracts?: (contractIds: string[]) => void;
   onExportBackup?: () => void;
   onImportBackup?: (rawJson: string) => { ok: boolean; count?: number; error?: string };
+  gameLogTelemetry?: GameLogTelemetryState;
+  pendingGameLogDrafts?: GameLogDraft[];
+  onOpenGameLogModal?: () => void;
+  onAcceptGameLogDraft?: (draft: GameLogDraft) => void;
+  onDismissGameLogDraft?: (missionId: string) => void;
+  onDismissAllGameLogDrafts?: () => void;
   selectedShip?: ShipPreset;
   communityCount: number;
 }
@@ -93,6 +100,12 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
   onCompleteContracts,
   onExportBackup,
   onImportBackup,
+  gameLogTelemetry,
+  pendingGameLogDrafts,
+  onOpenGameLogModal,
+  onAcceptGameLogDraft,
+  onDismissGameLogDraft,
+  onDismissAllGameLogDrafts,
   selectedShip,
 }) => {
   const [subTab, setSubTab] = useState<'contracts' | 'locations' | 'calculator' | 'history'>('contracts');
@@ -380,6 +393,39 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
             </button>
           )}
 
+          {/* Optional Game.log Live Sync Toggle */}
+          {onOpenGameLogModal && (
+            <button
+              type="button"
+              onClick={onOpenGameLogModal}
+              title="Optional Star Citizen Game.log live contract sync"
+              className={`px-3 py-2 rounded-xl border font-mono text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                gameLogTelemetry?.status === 'live'
+                  ? 'bg-emerald-950/50 hover:bg-emerald-950/80 border-emerald-500/50 text-emerald-300'
+                  : gameLogTelemetry?.status === 'snapshot'
+                  ? 'bg-sky-950/50 hover:bg-sky-950/80 border-sky-500/40 text-sky-300'
+                  : 'bg-[#0a1220] hover:bg-[#121f33] border-[#1a2b42] text-slate-300 hover:text-white'
+              }`}
+            >
+              <Radio
+                className={`w-3.5 h-3.5 ${
+                  gameLogTelemetry?.status === 'live'
+                    ? 'text-emerald-400 animate-pulse'
+                    : gameLogTelemetry?.status === 'snapshot'
+                    ? 'text-sky-400'
+                    : 'text-slate-400'
+                }`}
+              />
+              <span className="hidden sm:inline">
+                {gameLogTelemetry?.status === 'live'
+                  ? 'Game.log LIVE'
+                  : gameLogTelemetry?.status === 'snapshot'
+                  ? 'Game.log SNAPSHOT'
+                  : 'Game.log'}
+              </span>
+            </button>
+          )}
+
           {/* Ship Jump */}
           <button
             onClick={onGoToTruckTab}
@@ -454,6 +500,71 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
           )}
         </div>
       </div>
+
+      {/* Detected Game.log Contract Prompt Banner */}
+      {pendingGameLogDrafts && pendingGameLogDrafts.length > 0 && onAcceptGameLogDraft && (() => {
+        const latestDraft = pendingGameLogDrafts[0];
+        const destSummary = latestDraft.destinations
+          .filter((d) => d.location)
+          .map((d) => d.location)
+          .join(', ');
+        return (
+          <div className="px-4 py-3 rounded-2xl bg-[#091820] border border-teal-500/50 shadow-lg font-mono text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5 min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <Radio className="w-4 h-4 text-emerald-400 animate-pulse shrink-0" />
+                <span className="text-emerald-300 font-bold uppercase tracking-wider text-[11px]">
+                  Contract Accepted in Game.log
+                </span>
+                {pendingGameLogDrafts.length > 1 && (
+                  <span className="text-[10px] px-2 py-0.5 rounded bg-[#0c212c] border border-teal-500/30 text-teal-300">
+                    +{pendingGameLogDrafts.length - 1} more queued
+                  </span>
+                )}
+              </div>
+              <div className="text-white font-semibold truncate">
+                {latestDraft.name}
+              </div>
+              <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-x-2">
+                {latestDraft.system && <span className="text-amber-300">{latestDraft.system}</span>}
+                {latestDraft.commodity && <span className="text-teal-300">{latestDraft.commodity}</span>}
+                {latestDraft.totalSCU ? <span>{latestDraft.totalSCU} SCU</span> : <span>SCU unconfirmed</span>}
+                {destSummary && <span>→ {destSummary}</span>}
+                <span className="text-slate-500">· Add to manifest &amp; fill missing payout/splits?</span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => onAcceptGameLogDraft(latestDraft)}
+                className="px-3.5 py-1.5 rounded-xl bg-teal-400 hover:bg-teal-300 text-[#05171a] font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Contract</span>
+              </button>
+              {onDismissGameLogDraft && (
+                <button
+                  type="button"
+                  onClick={() => onDismissGameLogDraft(latestDraft.missionId)}
+                  className="px-3 py-1.5 rounded-xl bg-[#0b1526] hover:bg-[#13223a] border border-[#1d3150] text-slate-300 hover:text-white text-xs transition-colors cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              )}
+              {pendingGameLogDrafts.length > 1 && onDismissAllGameLogDrafts && (
+                <button
+                  type="button"
+                  onClick={onDismissAllGameLogDrafts}
+                  className="px-2.5 py-1.5 rounded-xl text-slate-400 hover:text-white text-[11px] transition-colors cursor-pointer"
+                >
+                  Dismiss All
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {backupNotice && (
         <div

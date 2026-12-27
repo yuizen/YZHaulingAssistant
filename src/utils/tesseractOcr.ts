@@ -813,10 +813,18 @@ async function refineNumericLines(
       }
 
       // Dedicated 4x digits-and-slash pass on the exact SCU quantity word bbox (fixes 0/49 -> 749, 6/8, 48/49)
-      const scuWord = target.words?.find((w) =>
-        /^(?:[0-9OolI]+\s*[\/\\|]\s*[0-9OolI]+|[0-9]{2,4})$/.test(w.text)
-      );
+      // Prioritize slash-formatted progress tokens (e.g. "0/460") over standalone numbers (e.g. "(32 SCU)")
+      const cleanToken = (w: OcrWordBox) => w.text.replace(/^[:;.,(]+|[:;.,)]+$/g, '');
+      const scuWord =
+        target.words?.find((w) =>
+          /^[0-9OolI]+\s*[\/\\|]\s*[0-9OolI]+$/.test(cleanToken(w))
+        ) ||
+        target.words?.find((w) =>
+          /^[0-9]{2,4}$/.test(cleanToken(w))
+        );
       if (scuWord && scuWord.bbox) {
+        const origToken = cleanToken(scuWord);
+        const origHadSlash = /[\/\\|]/.test(origToken);
         const wPadX = 10;
         const wPadY = 6;
         const wsx = Math.max(0, Math.floor(scuWord.bbox.x0 - wPadX));
@@ -843,8 +851,13 @@ async function refineNumericLines(
           numCanvas.width = 0;
           numCanvas.height = 0;
 
-          if (numConf >= 75 && /^(?:\d+\/\d+|\d{1,4})$/.test(numText)) {
-            const escapedOrig = scuWord.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          // Prevent slash -> '1' corruption (e.g. "0/460" -> "01460"): require '/' if original had a slash
+          const isValidNumText = origHadSlash
+            ? /^\d{1,4}\/\d{1,4}$/.test(numText)
+            : /^\d{1,4}$/.test(numText);
+
+          if (numConf >= 75 && isValidNumText) {
+            const escapedOrig = origToken.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
             const replaced = nextText.replace(new RegExp(escapedOrig), numText);
             if (replaced !== nextText) {
               nextText = replaced;
@@ -1331,9 +1344,12 @@ export function parseStarCitizenData(
     warnings.push('Could not read contract payout (aUEC) — please enter manually.');
   }
 
-  // MAX SCU CRATE: e.g. "(8 SCU or smaller)"
+  // MAX SCU CRATE: prefer explicit "(32 SCU or smaller)" before any loose numeric SCU token
   let maxBox = 8;
-  const maxBoxMatch = normText.match(/\(?\s*([0-9]{1,2})\s*(?:SCU|5CU)\s*(?:or\s*smaller)?\s*\)?/i);
+  const maxBoxMatch =
+    normText.match(/\(?\s*([0-9]{1,2})\s*(?:SCU|5CU)\s+or\s*smaller\s*\)?/i) ||
+    normText.match(/\(\s*([0-9]{1,2})\s*(?:SCU|5CU)\s*[^\n)]{0,16}\)/i) ||
+    normText.match(/\(?\s*([0-9]{1,2})\s*(?:SCU|5CU)\s*(?:or\s*smaller)?\s*\)?/i);
   if (maxBoxMatch && maxBoxMatch[1]) {
     const val = parseInt(maxBoxMatch[1], 10);
     if ([1, 2, 4, 8, 16, 24, 32].includes(val)) {
@@ -1398,11 +1414,43 @@ export function parseStarCitizenData(
 
   // =========================================================================
   // 3. OBJECTIVES BLOCK: DELIVERIES / DESTINATIONS
+  // Supports BOTH:
+  //   - Star Citizen 4.x/4.10+: "Deliver Carbon to Ruin Station above Pyro VI: 0/460 SCU" (including wrapped "\nSCU")
+  //   - Legacy 3.24/4.0:        "Deliver 0/460 SCU of Carbon to Ruin Station above Pyro VI"
   // =========================================================================
   const rawDestinations: { location: string; commodity: string; scu: number }[] = [];
 
+  // 3a. Modern post-location SCU format (allows optional orbital suffix, optional colon, and wrapped newline before SCU)
+  const deliverPostScuRegex =
+    /[◇<>•*©o\s-]*De[l1i]iver\s+([A-Za-z0-9'\-]+(?:\s+[A-Za-z0-9'\-]+)?)\s+to\s+([^\n\.,:;]+?)(?:\s+\b(?:at\s+the|at|above|in|near)\b[^\n:;.]*?)?\s*[:;.\-\s]+\s*((?:[0-9OolI]+\s*[\/\\|]\s*)?[0-9OolI]+)\s*(?:SCU|5CU)\b/gi;
+
+  let dpm: RegExpExecArray | null;
+  while ((dpm = deliverPostScuRegex.exec(normText)) !== null) {
+    const rawComm = dpm[1];
+    const rawTarget = dpm[2];
+    const rawScu = dpm[3];
+
+    const cleanTarget = rawTarget.trim().replace(/\s*(?:at|above|in|near)\s*$/i, '').trim();
+    const resolved = resolveLocationName(cleanTarget);
+    const locName = resolved.name || cleanTarget;
+    if (resolved.matchedKnown) matchedLocationsCount++;
+
+    const scuVal = cleanScuNumber(rawScu, locName, normText);
+    const commName = resolveCommodityName(rawComm);
+
+    if (scuVal > 0 && locName) {
+      if (rawDestinations.length === 0) primaryCommodity = commName;
+      rawDestinations.push({
+        location: locName,
+        commodity: commName,
+        scu: scuVal,
+      });
+    }
+  }
+
+  // 3b. Legacy pre-location SCU format: "Deliver 0/460 SCU of Carbon to Ruin Station"
   const deliverRegex =
-    /[◇<>•*©o\s-]*Deliver\s+(?:[0-9OolI]+\s*[\/\\|]\s*)?([0-9OolI]+)\s*(?:SCU|5CU)?\s*(?:of\s+([A-Za-z0-9'\-]+(?:\s+[A-Za-z0-9'\-]+)?))?\s+to\s+([^\n\.,]+?)(?:\s+\b(?:at\s+the|at|above|in|near)\b|\.|\n|$)/gi;
+    /[◇<>•*©o\s-]*De[l1i]iver\s+((?:[0-9OolI]+\s*[\/\\|]\s*)?[0-9OolI]+)\s*(?:SCU|5CU)?\s*(?:of\s+([A-Za-z0-9'\-]+(?:\s+[A-Za-z0-9'\-]+)?))?\s+to\s+([^\n\.,]+?)(?:\s+\b(?:at\s+the|at|above|in|near)\b|\.|\n|$)/gi;
 
   let dm: RegExpExecArray | null;
   while ((dm = deliverRegex.exec(normText)) !== null) {
@@ -1475,7 +1523,45 @@ export function parseStarCitizenData(
   }
   const finalDestinations = Array.from(destMap.values());
 
-  const totalSCU = finalDestinations.reduce((acc, d) => acc + d.scu, 0);
+  let totalSCU = finalDestinations.reduce((acc, d) => acc + d.scu, 0);
+
+  // 3c. Fallback: recover progress-counter SCU (e.g. ": 0/460 SCU" or wrapped "0/419\nSCU")
+  // if OCR garbled the "Deliver" keyword or split the objective line unexpectedly.
+  if (totalSCU === 0) {
+    const objectivesSection =
+      normText.match(/PRIMARY\s+OBJECTIVES([\s\S]*)$/i)?.[1] || normText;
+    const progressMatches = Array.from(
+      objectivesSection.matchAll(
+        /([0-9OolI]+\s*[\/\\|]\s*[0-9OolI]+)\s*(?:SCU|5CU)?\b/gi
+      )
+    );
+    const validProgressScus = progressMatches
+      .map((m) => cleanScuNumber(m[1], undefined, normText))
+      .filter((v) => v > 0 && v <= 5000);
+
+    if (validProgressScus.length > 0) {
+      totalSCU = validProgressScus[0];
+      if (finalDestinations.length === 1 && finalDestinations[0].scu === 0) {
+        finalDestinations[0].scu = totalSCU;
+      }
+    } else {
+      // Last resort: standalone "<N> SCU" inside PRIMARY OBJECTIVES (ignoring "(32 SCU or smaller)")
+      const cleanedObjectives = objectivesSection.replace(
+        /\(\s*[0-9]{1,2}\s*(?:SCU|5CU)[^)]*\)/gi,
+        ' '
+      );
+      const standaloneMatch = cleanedObjectives.match(
+        /\b([0-9OolI]{1,4})\s*(?:SCU|5CU)\b/i
+      );
+      if (standaloneMatch && standaloneMatch[1]) {
+        const val = cleanScuNumber(standaloneMatch[1], undefined, normText);
+        if (val > 0 && val <= 5000) {
+          totalSCU = val;
+        }
+      }
+    }
+  }
+
   if (totalSCU === 0) {
     warnings.push('No delivery SCU quantities detected — please verify SCU allocation.');
   }

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, lazy, Suspense } from 'react';
-import { HaulingContract } from './types';
+import { GameLogDraft, HaulingContract } from './types';
 import {
   calculateContainerBreakdown,
   toggleLocationStop,
@@ -9,6 +9,7 @@ import {
 import { Sidebar, AppTab } from './components/Sidebar';
 import { HaulingView } from './components/HaulingView';
 import { getStoredNavTimerElapsedSec, getStoredNavTimerStartIso, resetStoredNavTimer } from './components/RouteMissionTimer';
+import { useGameLogSync } from './hooks/useGameLogSync';
 
 import { SHIPS_PRESETS } from './data/shipsData';
 
@@ -20,6 +21,7 @@ const ChangelogsView = lazy(() => import('./components/ChangelogsView').then((m)
 const NewContractModal = lazy(() => import('./components/NewContractModal').then((m) => ({ default: m.NewContractModal })));
 const FeedbackModal = lazy(() => import('./components/FeedbackModal').then((m) => ({ default: m.FeedbackModal })));
 const SelectLocationModal = lazy(() => import('./components/SelectLocationModal').then((m) => ({ default: m.SelectLocationModal })));
+const GameLogSyncModal = lazy(() => import('./components/GameLogSyncModal').then((m) => ({ default: m.GameLogSyncModal })));
 
 const TabFallback = () => (
   <div className="p-8 text-center font-mono text-xs text-slate-400 tracking-wider">
@@ -29,6 +31,7 @@ const TabFallback = () => (
 
 const STORAGE_KEY = 'helm_sc_cargo_contracts_v3';
 const SELECTED_SHIP_KEY = 'yx_selected_ship_id';
+const GAMELOG_ONBOARDING_SEEN_KEY = 'yx_gamelog_onboarding_seen_v1';
 
 // Initial authentic Star Citizen contracts matching Screenshot 1
 function getInitialContracts(): HaulingContract[] {
@@ -88,9 +91,41 @@ export default function App() {
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [contractToEdit, setContractToEdit] = useState<HaulingContract | null>(null);
+  const [activeGameLogDraft, setActiveGameLogDraft] = useState<GameLogDraft | null>(null);
+  const [isGameLogModalOpen, setIsGameLogModalOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(GAMELOG_ONBOARDING_SEEN_KEY) !== '1';
+    } catch {
+      return false;
+    }
+  });
   const [isFeedbackOpen, setIsFeedbackOpen] = useState(false);
   const [lang, setLang] = useState('EN');
   const [communityCount, setCommunityCount] = useState(2);
+
+  // Optional Game.log telemetry & contract sync (isolated, never blocks if declined)
+  const {
+    isLiveApiSupported,
+    liveBlockReason,
+    telemetry: gameLogTelemetry,
+    availableDrafts: availableGameLogDrafts,
+    pendingPromptDrafts,
+    connectLiveLog,
+    loadSnapshotFile,
+    disconnectLog,
+    dismissPrompt: dismissGameLogPrompt,
+    dismissAllPrompts: dismissAllGameLogPrompts,
+    markDraftAdded: markGameLogDraftAdded,
+  } = useGameLogSync(contracts);
+
+  const handleCloseGameLogModal = useCallback(() => {
+    setIsGameLogModalOpen(false);
+    try {
+      localStorage.setItem(GAMELOG_ONBOARDING_SEEN_KEY, '1');
+    } catch {
+      // Ignore storage failures
+    }
+  }, []);
 
   // Active Selected Ship State
   const [selectedShipId, setSelectedShipId] = useState<string>(() => {
@@ -275,8 +310,11 @@ export default function App() {
       }
       return [contract, ...prev];
     });
+    if (contract.gameLogMissionId) {
+      markGameLogDraftAdded(contract.gameLogMissionId);
+    }
     setCommunityCount((c) => c + 1);
-  }, []);
+  }, [markGameLogDraftAdded]);
 
   // Delete contract
   const handleDeleteContract = useCallback((contractId: string) => {
@@ -284,12 +322,20 @@ export default function App() {
   }, []);
 
   const handleEditContract = useCallback((contract: HaulingContract) => {
+    setActiveGameLogDraft(null);
     setContractToEdit(contract);
     setIsModalOpen(true);
   }, []);
 
   const handleOpenNewModal = useCallback(() => {
+    setActiveGameLogDraft(null);
     setContractToEdit(null);
+    setIsModalOpen(true);
+  }, []);
+
+  const handleAcceptGameLogDraft = useCallback((draft: GameLogDraft) => {
+    setContractToEdit(null);
+    setActiveGameLogDraft(draft);
     setIsModalOpen(true);
   }, []);
 
@@ -507,6 +553,12 @@ export default function App() {
               onCompleteContracts={handleFinalizeCompletedRoute}
               onExportBackup={handleExportBackup}
               onImportBackup={handleImportBackup}
+              gameLogTelemetry={gameLogTelemetry}
+              pendingGameLogDrafts={pendingPromptDrafts}
+              onOpenGameLogModal={() => setIsGameLogModalOpen(true)}
+              onAcceptGameLogDraft={handleAcceptGameLogDraft}
+              onDismissGameLogDraft={dismissGameLogPrompt}
+              onDismissAllGameLogDrafts={dismissAllGameLogPrompts}
               selectedShip={selectedShip}
               communityCount={communityCount}
             />
@@ -556,11 +608,29 @@ export default function App() {
             onClose={() => {
               setIsModalOpen(false);
               setContractToEdit(null);
+              setActiveGameLogDraft(null);
             }}
             onSubmit={handleSaveContract}
             contractToEdit={contractToEdit}
+            gameLogDraft={activeGameLogDraft}
+            availableGameLogDrafts={availableGameLogDrafts}
             selectedShip={selectedShip}
             existingContracts={contracts}
+          />
+        )}
+
+        {isGameLogModalOpen && (
+          <GameLogSyncModal
+            isOpen={isGameLogModalOpen}
+            onClose={handleCloseGameLogModal}
+            isLiveApiSupported={isLiveApiSupported}
+            liveBlockReason={liveBlockReason}
+            telemetry={gameLogTelemetry}
+            availableDrafts={availableGameLogDrafts}
+            onConnectLive={connectLiveLog}
+            onLoadSnapshot={loadSnapshotFile}
+            onDisconnect={disconnectLog}
+            onSelectDraftToAdd={handleAcceptGameLogDraft}
           />
         )}
 

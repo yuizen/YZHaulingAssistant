@@ -50,6 +50,61 @@ export interface HaulingContract {
   completionDurationSec?: number;
   batchId?: string;
   notes?: string;
+  gameLogMissionId?: string;
+  gameLogContractKey?: string;
+}
+
+export interface GameLogStopHint {
+  location: string;
+  scu?: number;
+  commodity?: string;
+  objectiveId?: string;
+  fromGameLog?: boolean;
+}
+
+export interface GameLogDraft {
+  missionId: string;
+  contractKey?: string;
+  generatorName?: string;
+  name: string;
+  system?: SystemName;
+  commodity?: string;
+  totalSCU?: number;
+  pickupCountHint?: number;
+  dropoffCountHint?: number;
+  pickups: GameLogStopHint[];
+  destinations: GameLogStopHint[];
+  rawObjectives: string[];
+  detectedAt: string;
+}
+
+export type GameLogSyncStatus =
+  | 'off'
+  | 'connecting'
+  | 'live'
+  | 'snapshot'
+  | 'unsupported'
+  | 'denied';
+
+export interface GameLogTelemetryState {
+  status: GameLogSyncStatus;
+  fileName?: string;
+  fileSizeBytes?: number;
+  lastUpdatedAt?: string;
+  shardId?: string;
+  playerName?: string;
+  buildVersion?: string;
+  currentSystem?: SystemName;
+  currentLocation?: string;
+  jurisdiction?: string;
+  lastFreightEvent?: string;
+  errorMessage?: string;
+}
+
+export interface GameLogOcrMergeSummary {
+  keptFromGameLog: string[];
+  filledFromOcr: string[];
+  matchedMissionId: string;
 }
 
 export interface TradeRoute {

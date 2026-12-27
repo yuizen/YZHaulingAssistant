@@ -1,15 +1,18 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { HaulingContract, CargoPayload, LocationStop, ShipPreset, SystemName } from '../types';
+import { HaulingContract, CargoPayload, LocationStop, ShipPreset, SystemName, GameLogDraft, GameLogOcrMergeSummary } from '../types';
 import { COMMODITIES_LIST, LOCATIONS_LIST, getCargoElevatorType, getCargoElevatorLabel, getCargoElevatorTooltip, findLocationEntry } from '../data/commoditiesData';
 import { getShipHaulingCapacity, getShipVaultCapacity, getShipManualOnlyCapacity } from '../data/shipsData';
 import { calculateContainerBreakdown } from '../utils/cargoMath';
-import { X, Camera, Upload, Plus, Trash2, Check, Search, Sparkles, MapPin, Divide, Lock, Unlock, FileText, AlertTriangle, ChevronDown, ChevronUp } from 'lucide-react';
+import { findMatchingGameLogDraft, mergeOcrWithGameLog } from '../utils/gameLogParser';
+import { X, Camera, Upload, Plus, Trash2, Check, Search, Sparkles, MapPin, Divide, Lock, Unlock, FileText, AlertTriangle, ChevronDown, ChevronUp, Radio } from 'lucide-react';
 
 interface NewContractModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSubmit: (contract: HaulingContract) => void;
   contractToEdit?: HaulingContract | null;
+  gameLogDraft?: GameLogDraft | null;
+  availableGameLogDrafts?: GameLogDraft[];
   selectedShip?: ShipPreset;
   existingContracts?: HaulingContract[];
 }
@@ -26,6 +29,8 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
   onClose,
   onSubmit,
   contractToEdit,
+  gameLogDraft,
+  availableGameLogDrafts,
   selectedShip,
   existingContracts,
 }) => {
@@ -76,6 +81,8 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
   const [ocrRawText, setOcrRawText] = useState<string | null>(null);
   const [showRawOcr, setShowRawOcr] = useState(false);
   const [isDragActive, setIsDragActive] = useState(false);
+  const [activeGameLogDraft, setActiveGameLogDraft] = useState<GameLogDraft | null>(null);
+  const [gameLogMergeSummary, setGameLogMergeSummary] = useState<GameLogOcrMergeSummary | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const modalContentRef = useRef<HTMLDivElement>(null);
 
@@ -168,6 +175,43 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
         (s) => s.commodity && s.commodity !== initialCommodity
       );
       setSameCommodityForAll(!hasDifferent);
+      setActiveGameLogDraft(null);
+      setGameLogMergeSummary(null);
+    } else if (gameLogDraft) {
+      // Pre-fill from Game.log accepted mission while leaving missing fields open for user/OCR
+      const draftCommodity = gameLogDraft.commodity || 'Carbon';
+      const ts = Date.now();
+      setName(gameLogDraft.name || '');
+      setPayout('');
+      setMaxBox(8);
+      setCommodity(draftCommodity);
+      setSameCommodityForAll(true);
+      setTotalSCUInput(gameLogDraft.totalSCU && gameLogDraft.totalSCU > 0 ? gameLogDraft.totalSCU : '');
+
+      const initPickups: TempLocationSlot[] =
+        gameLogDraft.pickups && gameLogDraft.pickups.length > 0
+          ? gameLogDraft.pickups.map((p, idx) => ({
+              id: `pickup-${idx}-${ts}`,
+              location: p.location || '',
+              scu: p.scu && p.scu > 0 ? p.scu : ('' as const),
+              commodity: p.commodity || draftCommodity,
+            }))
+          : [{ id: `pickup-${ts}`, location: '', scu: '', commodity: draftCommodity }];
+
+      const initDests: TempLocationSlot[] =
+        gameLogDraft.destinations && gameLogDraft.destinations.length > 0
+          ? gameLogDraft.destinations.map((d, idx) => ({
+              id: `dest-${idx}-${ts}`,
+              location: d.location || '',
+              scu: d.scu && d.scu > 0 ? d.scu : ('' as const),
+              commodity: d.commodity || draftCommodity,
+            }))
+          : [{ id: `dest-${ts}`, location: '', scu: '', commodity: draftCommodity }];
+
+      setPickups(initPickups);
+      setDestinations(initDests);
+      setActiveGameLogDraft(gameLogDraft);
+      setGameLogMergeSummary(null);
     } else {
       // Empty fresh contract form
       setName('');
@@ -178,6 +222,8 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
       setTotalSCUInput('');
       setPickups([{ id: `pickup-${Date.now()}`, location: '', scu: '', commodity: 'Carbon' }]);
       setDestinations([{ id: `dest-${Date.now()}`, location: '', scu: '', commodity: 'Carbon' }]);
+      setActiveGameLogDraft(null);
+      setGameLogMergeSummary(null);
     }
     setOcrLog(null);
     setOcrConfidence(null);
@@ -188,7 +234,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
     setIsCommodityDropdownOpen(false);
     setActiveCommodityDropdown(null);
     setActiveLocationDropdown(null);
-  }, [contractToEdit, isOpen]);
+  }, [contractToEdit, gameLogDraft, isOpen]);
 
   // Global paste handler (Ctrl+V) when modal is open
   useEffect(() => {
@@ -236,18 +282,35 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
         setOcrLog(status);
       });
 
-      applyScannedContractData(parsed);
+      const matchedDraft =
+        activeGameLogDraft ||
+        (availableGameLogDrafts && availableGameLogDrafts.length > 0
+          ? findMatchingGameLogDraft(parsed, availableGameLogDrafts)
+          : null);
+
+      if (matchedDraft) {
+        const merged = mergeOcrWithGameLog(parsed, matchedDraft);
+        setActiveGameLogDraft(matchedDraft);
+        setGameLogMergeSummary(merged.mergeSummary || null);
+        applyScannedContractData(merged);
+
+        const scuLabel = merged.totalSCU > 0 ? `${merged.totalSCU} SCU` : 'SCU unverified';
+        const payoutLabel = merged.payout > 0 ? `${merged.payout.toLocaleString()} aUEC` : 'payout unverified';
+        setOcrLog(`OCR Cross-Checked w/ Game.log: ${merged.name} (${scuLabel} · ${payoutLabel})`);
+      } else {
+        setGameLogMergeSummary(null);
+        applyScannedContractData(parsed);
+
+        const scuLabel = parsed.totalSCU > 0 ? `${parsed.totalSCU} SCU` : 'SCU unverified';
+        const payoutLabel = parsed.payout > 0 ? `${parsed.payout.toLocaleString()} aUEC` : 'payout unverified';
+        setOcrLog(`Local OCR Complete: ${parsed.name} (${scuLabel} · ${payoutLabel})`);
+      }
+
       setIsScanning(false);
       setOcrProgress(100);
       setOcrConfidence(parsed.confidence);
       setOcrWarnings(parsed.warnings || []);
       setOcrRawText(parsed.rawText || null);
-
-      const scuLabel = parsed.totalSCU > 0 ? `${parsed.totalSCU} SCU` : 'SCU unverified';
-      const payoutLabel = parsed.payout > 0 ? `${parsed.payout.toLocaleString()} aUEC` : 'payout unverified';
-      setOcrLog(
-        `Local OCR Complete: ${parsed.name} (${scuLabel} · ${payoutLabel})`
-      );
     } catch (err: any) {
       console.warn('Client-side OCR error:', err);
       if (sampleVariant) {
@@ -632,6 +695,8 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
         return 'Pyro';
       })(),
       createdAt: contractToEdit ? contractToEdit.createdAt : new Date().toISOString(),
+      gameLogMissionId: contractToEdit?.gameLogMissionId || activeGameLogDraft?.missionId,
+      gameLogContractKey: contractToEdit?.gameLogContractKey || activeGameLogDraft?.contractKey,
     };
 
     onSubmit(newContract);
@@ -665,6 +730,48 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
         </div>
 
         <form onSubmit={handleFormSubmit} className="space-y-4 mt-4">
+          {/* Active Game.log Pre-Fill & Cross-Check Banner */}
+          {activeGameLogDraft && (
+            <div className="p-3 rounded-xl bg-emerald-950/30 border border-emerald-500/40 text-xs font-mono space-y-1.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-emerald-300 font-bold flex items-center gap-1.5">
+                  <Radio className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>
+                    {gameLogMergeSummary
+                      ? 'CROSS-CHECKED WITH GAME.LOG (GAME.LOG DATA PRESERVED)'
+                      : 'PRE-FILLED FROM GAME.LOG — FILL MISSING PAYOUT / STOPS OR SCAN OCR'}
+                  </span>
+                </span>
+                {activeGameLogDraft.system && (
+                  <span className="text-[10px] px-2 py-0.5 rounded bg-[#081320] border border-emerald-500/30 text-amber-300">
+                    {activeGameLogDraft.system}
+                  </span>
+                )}
+              </div>
+
+              {gameLogMergeSummary ? (
+                <div className="text-[11px] text-slate-300 space-y-0.5">
+                  {gameLogMergeSummary.keptFromGameLog.length > 0 && (
+                    <div>
+                      <span className="text-emerald-300 font-semibold">Kept from Game.log:</span>{' '}
+                      {gameLogMergeSummary.keptFromGameLog.join(' · ')}
+                    </div>
+                  )}
+                  {gameLogMergeSummary.filledFromOcr.length > 0 && (
+                    <div>
+                      <span className="text-teal-300 font-semibold">Filled from OCR:</span>{' '}
+                      {gameLogMergeSummary.filledFromOcr.join(' · ')}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="text-[11px] text-slate-400">
+                  Tip: Paste (<strong className="text-slate-200">Ctrl+V</strong>) or upload a contract screenshot below—locked Game.log title, SCU, commodity &amp; destination stay intact while OCR fills payout, crate cap &amp; pickup splits.
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Top row: Name, Payout, Max Box */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div>
