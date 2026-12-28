@@ -17,12 +17,27 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: 'v1.9.34',
+    date: 'Release 1.9.34',
+    title: 'Reordered Sidebar Tabs',
+    summary:
+      'Updated sidebar navigation order to Hauling, Map, Ship, Guide, Trading, Changelogs so active workflow tabs are grouped together at the top. Rollback checkpoint: v1.9.33.',
+    isLatest: true,
+    entries: [
+      {
+        category: 'ui',
+        title: 'Grouped Active Navigation Tabs',
+        description:
+          'Moved Ship above Guide and placed the pending Trading tab below Guide in Sidebar.tsx: Hauling → Map → Ship → Guide → Trading → Changelogs.',
+      },
+    ],
+  },
+  {
     version: 'v1.9.33',
     date: 'Release 1.9.33',
     title: 'Runtime Performance Pass: Debounced Storage, Telemetry Cache & Zero Modal Blur',
     summary:
       'Reduced main-thread jank, GPU compositor overhead, background wakeups, and unnecessary React re-renders across hauling, telemetry, timer, and modal workflows. Rollback checkpoint: v1.9.32.',
-    isLatest: true,
     entries: [
       {
         category: 'performance',

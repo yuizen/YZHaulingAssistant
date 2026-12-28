@@ -42,10 +42,10 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
 }) => {
   const navItems: NavItem[] = [
     { id: 'hauling', label: 'Hauling', icon: Package },
-    { id: 'trading', label: 'Trading', icon: TrendingUp, disabled: true, statusLabel: 'PENDING' },
     { id: 'map', label: 'Map', icon: Compass },
-    { id: 'guide', label: 'Guide', icon: BookOpen },
     { id: 'ship', label: 'Ship', icon: Rocket, badge: shipCount },
+    { id: 'guide', label: 'Guide', icon: BookOpen },
+    { id: 'trading', label: 'Trading', icon: TrendingUp, disabled: true, statusLabel: 'PENDING' },
     { id: 'changelogs', label: 'Changelogs', icon: History },
   ];
 
