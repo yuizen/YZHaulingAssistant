@@ -186,14 +186,22 @@ export const RouteMissionTimer: React.FC<RouteMissionTimerProps> = React.memo(({
     });
   }, [hasAnyCompleted, isAllRouteCompleted, totalWaypointsCount, persistTimer]);
 
-  // Tick interval ONLY runs when status === 'running'
+  // Tick interval ONLY runs when status === 'running' and pauses while the tab is hidden
   useEffect(() => {
     if (timer.status !== 'running') return;
     setNowTick(Date.now());
     const id = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       setNowTick(Date.now());
     }, 1000);
-    return () => clearInterval(id);
+    const handleVisibility = () => {
+      if (!document.hidden) setNowTick(Date.now());
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, [timer.status]);
 
   // Manual controls

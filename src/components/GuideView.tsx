@@ -147,7 +147,7 @@ const HELPFUL_TIPS = [
   },
 ] as const;
 
-export const GuideView: React.FC = () => {
+export const GuideView: React.FC = React.memo(() => {
   return (
     <div className="space-y-6">
       {/* Page Header */}
@@ -306,4 +306,4 @@ export const GuideView: React.FC = () => {
       </div>
     </div>
   );
-};
+});

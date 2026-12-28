@@ -50,7 +50,7 @@ export const GameLogSyncModal: React.FC<GameLogSyncModalProps> = ({
   const isConnected = isLive || isSnapshot;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0b0e12]/88 overflow-y-auto">
       <div className="relative w-full max-w-xl bg-[#191f26] border border-[#2c3540] rounded-2xl shadow-2xl p-5 sm:p-6 text-slate-200 my-8 space-y-4">
         {/* Header */}
         <div className="flex items-start justify-between gap-3 pb-3.5 border-b border-[#2c3540]">

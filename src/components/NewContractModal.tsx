@@ -879,7 +879,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0b0e12]/88 overflow-y-auto">
       <div
         ref={modalContentRef}
         className="relative w-full max-w-2xl bg-[#191f26] border border-[#2c3540] rounded-2xl shadow-2xl p-6 text-slate-200 my-8"

@@ -193,18 +193,24 @@ export function mapTelemetryLocation(loc?: HaulingTelemetrySnapshot['location'])
   return { system, name };
 }
 
-/**
- * Matches a Star Citizen vehicle display name or internal class_name to a preset/custom ship ID.
- */
-export function mapTelemetryShipId(ship?: HaulingTelemetrySnapshot['ship']): string | undefined {
-  if (!ship) return undefined;
-  const candidates = [ship.name, ship.className]
-    .filter((v): v is string => Boolean(v && v.trim()))
-    .map((v) => v.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim());
+interface NormalizedShipEntry {
+  id: string;
+  norm: string;
+}
 
-  if (candidates.length === 0) return undefined;
+let cachedShipIndex: {
+  exactMap: Map<string, string>;
+  sortedEntries: NormalizedShipEntry[];
+} | null = null;
 
-  // Load any custom ships once
+/** Call whenever custom ships in localStorage are added, edited, or removed. */
+export function invalidateTelemetryShipCache(): void {
+  cachedShipIndex = null;
+}
+
+function getNormalizedShipIndex() {
+  if (cachedShipIndex) return cachedShipIndex;
+
   let allShips = SHIPS_PRESETS;
   try {
     const saved = localStorage.getItem('yx_custom_ships_v1');
@@ -216,22 +222,44 @@ export function mapTelemetryShipId(ship?: HaulingTelemetrySnapshot['ship']): str
     // ignore malformed custom ship storage
   }
 
+  const exactMap = new Map<string, string>();
+  const sortedEntries: NormalizedShipEntry[] = [];
+  for (const s of allShips) {
+    const norm = s.name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    if (!exactMap.has(norm)) exactMap.set(norm, s.id);
+    if (norm.length >= 3) sortedEntries.push({ id: s.id, norm });
+  }
+  sortedEntries.sort((a, b) => b.norm.length - a.norm.length);
+
+  cachedShipIndex = { exactMap, sortedEntries };
+  return cachedShipIndex;
+}
+
+/**
+ * Matches a Star Citizen vehicle display name or internal class_name to a preset/custom ship ID.
+ */
+export function mapTelemetryShipId(ship?: HaulingTelemetrySnapshot['ship']): string | undefined {
+  if (!ship) return undefined;
+  const candidates = [ship.name, ship.className]
+    .filter((v): v is string => Boolean(v && v.trim()))
+    .map((v) => v.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim());
+
+  if (candidates.length === 0) return undefined;
+
+  const { exactMap, sortedEntries } = getNormalizedShipIndex();
+
   for (const cand of candidates) {
-    // Exact normalized match
-    const exact = allShips.find(
-      (s) => s.name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() === cand
-    );
-    if (exact) return exact.id;
+    const exactId = exactMap.get(cand);
+    if (exactId) return exactId;
   }
 
-  // Fuzzy token containment (prefer longest ship name to avoid matching "C2" over "C2 Hercules")
-  const sorted = [...allShips].sort((a, b) => b.name.length - a.name.length);
+  // Fuzzy token containment (longest ship name first to avoid matching "C2" over "C2 Hercules")
   for (const cand of candidates) {
-    const match = sorted.find((s) => {
-      const norm = s.name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-      return norm.length >= 3 && (cand.includes(norm) || norm.includes(cand));
-    });
-    if (match) return match.id;
+    for (const entry of sortedEntries) {
+      if (cand.includes(entry.norm) || entry.norm.includes(cand)) {
+        return entry.id;
+      }
+    }
   }
 
   return undefined;

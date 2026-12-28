@@ -90,7 +90,7 @@ interface HaulingViewProps {
   communityCount: number;
 }
 
-export const HaulingView: React.FC<HaulingViewProps> = ({
+export const HaulingView: React.FC<HaulingViewProps> = React.memo(({
   contracts,
   onToggleBox,
   onToggleLocationStop,
@@ -1668,7 +1668,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
 
       {/* Confirmation Modal to Clear All Contracts */}
       {isConfirmClearAllOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0b0e12]/88 animate-fade-in">
           <div className="bg-[#191f26] border border-red-500/50 rounded-2xl p-6 max-w-md w-full space-y-4">
             <div className="flex items-center gap-3 text-red-400">
               <div className="p-2.5 rounded-xl bg-red-950/60 border border-red-800/60">
@@ -1711,4 +1711,4 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
       )}
     </div>
   );
-};
+});

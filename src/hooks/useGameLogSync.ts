@@ -397,13 +397,16 @@ export function useGameLogSync(existingContracts: HaulingContract[]) {
     });
   }, []);
 
+  const savedMissionIdsSignature = existingContracts
+    .map((c) => c.gameLogMissionId)
+    .filter((id): id is string => Boolean(id))
+    .sort()
+    .join('|');
+
   const savedMissionIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const c of existingContracts) {
-      if (c.gameLogMissionId) ids.add(c.gameLogMissionId);
-    }
-    return ids;
-  }, [existingContracts]);
+    if (!savedMissionIdsSignature) return new Set<string>();
+    return new Set<string>(savedMissionIdsSignature.split('|'));
+  }, [savedMissionIdsSignature]);
 
   const pendingPromptDrafts = useMemo(
     () =>

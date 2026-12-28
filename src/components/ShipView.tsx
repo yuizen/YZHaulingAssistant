@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { HaulingContract, ShipPreset, CargoBayDefinition } from '../types';
+import { invalidateTelemetryShipCache } from '../utils/telemetryMapper';
 import {
   SHIPS_PRESETS,
   getShipBays,
@@ -183,11 +184,19 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
   });
 
   useEffect(() => {
-    try {
-      localStorage.setItem(CUSTOM_PLACEMENTS_KEY, JSON.stringify(customPlacementsByShip));
-    } catch (e) {
-      console.warn('Failed to save custom crate placements', e);
-    }
+    const persist = () => {
+      try {
+        localStorage.setItem(CUSTOM_PLACEMENTS_KEY, JSON.stringify(customPlacementsByShip));
+      } catch (e) {
+        console.warn('Failed to save custom crate placements', e);
+      }
+    };
+    const timer = window.setTimeout(persist, 250);
+    window.addEventListener('pagehide', persist);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pagehide', persist);
+    };
   }, [customPlacementsByShip]);
 
   // Active Drag / Move State
@@ -450,6 +459,7 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
         (s) => !SHIPS_PRESETS.some((orig) => orig.id === s.id)
       );
       localStorage.setItem(CUSTOM_SHIPS_KEY, JSON.stringify(userCustomOnly));
+      invalidateTelemetryShipCache();
     } catch (err) {
       console.error(err);
     }
@@ -1453,7 +1463,7 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
 
       {/* Add Custom Ship Modal */}
       {isAddShipModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0b0e12]/88">
           <div className="relative w-full max-w-md bg-[#191f26] border border-[#2c3540] rounded-2xl shadow-2xl p-6 text-slate-200">
             <div className="flex items-center justify-between pb-3 border-b border-[#2c3540]">
               <h3 className="font-scifi text-lg font-bold text-[#d98a2b] flex items-center gap-2">

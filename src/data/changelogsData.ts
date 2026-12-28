@@ -17,12 +17,39 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: 'v1.9.33',
+    date: 'Release 1.9.33',
+    title: 'Runtime Performance Pass: Debounced Storage, Telemetry Cache & Zero Modal Blur',
+    summary:
+      'Reduced main-thread jank, GPU compositor overhead, background wakeups, and unnecessary React re-renders across hauling, telemetry, timer, and modal workflows. Rollback checkpoint: v1.9.32.',
+    isLatest: true,
+    entries: [
+      {
+        category: 'performance',
+        title: 'Debounced localStorage Writes with Pagehide Flush',
+        description:
+          'Debounced contracts persistence (App.tsx) and cargo bay placement writes (ShipView.tsx) by 250ms with pagehide flush handlers so rapid crate clicks and drag-and-drop placement stay smooth without losing data on tab close.',
+      },
+      {
+        category: 'performance',
+        title: 'Cached Telemetry Ship Index & Stable Sync Signatures',
+        description:
+          'Added an in-memory normalized Map cache with invalidation in telemetryMapper.ts to eliminate repeated localStorage parsing and sorting on live telemetry frames, and keyed useGameLogSync mission ID matching off a compact string signature instead of the full contracts array.',
+      },
+      {
+        category: 'performance',
+        title: 'Hidden-Tab Timer Pause, Matte Modal Backdrops & Memoization',
+        description:
+          'Paused the RouteMissionTimer 1s tick while document.hidden, replaced 7 full-viewport backdrop-blur-sm overlays with flat matte Argo slate backdrops, wrapped HaulingView, Sidebar, GuideView, and ChangelogsView in React.memo with memoized modal callbacks, memoized ContractCard derived math, and switched vite.config.ts to import.meta.dirname.',
+      },
+    ],
+  },
+  {
     version: 'v1.9.32',
     date: 'Release 1.9.32',
     title: 'Argo Industrial Slate Theme (Eye-Friendly Redesign)',
     summary:
       'Replaced the deep navy and glowing teal/purple palette with Option A: Argo Industrial Slate—layered matte slate surfaces, hairline steel borders, warm Argo Amber accents, Instrument Blue pickup/route markers, Caution Orange overflow warnings, and muted nominal green states. Rollback checkpoint: v1.9.31.',
-    isLatest: true,
     entries: [
       {
         category: 'ui',

@@ -11,6 +11,7 @@ import { HaulingView } from './components/HaulingView';
 import { getStoredNavTimerElapsedSec, getStoredNavTimerStartIso, resetStoredNavTimer } from './components/RouteMissionTimer';
 import { useGameLogSync } from './hooks/useGameLogSync';
 import { useTelemetryBridge } from './hooks/useTelemetryBridge';
+import { invalidateTelemetryShipCache } from './utils/telemetryMapper';
 
 import { SHIPS_PRESETS } from './data/shipsData';
 
@@ -246,13 +247,21 @@ export default function App() {
     return 'manual';
   }, [bridgeState.status, bridgeState.bridgeConnectedToGame, gameLogTelemetry.status]);
 
-  // Sync to local storage
+  // Debounce localStorage writes so rapid crate clicks do not stall the main thread
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(contracts));
-    } catch (e) {
-      console.error('Failed to save to localStorage', e);
-    }
+    const persist = () => {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(contracts));
+      } catch (e) {
+        console.error('Failed to save to localStorage', e);
+      }
+    };
+    const timer = window.setTimeout(persist, 250);
+    window.addEventListener('pagehide', persist);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pagehide', persist);
+    };
   }, [contracts]);
 
   // Container Box click handler
@@ -471,6 +480,8 @@ export default function App() {
   const handleGoToMapTab = useCallback(() => setActiveTab('map'), []);
   const handleOpenSelectLocation = useCallback(() => setIsSelectLocationOpen(true), []);
   const handleOpenFeedback = useCallback(() => setIsFeedbackOpen(true), []);
+  const handleOpenGameLogModal = useCallback(() => setIsGameLogModalOpen(true), []);
+  const handleOpenTelemetryBridgeModal = useCallback(() => setIsTelemetryBridgeModalOpen(true), []);
 
   const truckCount = useMemo(
     () => contracts.filter((c) => c.inTruck && c.status !== 'completed').length,
@@ -593,6 +604,7 @@ export default function App() {
         if (parsed && !Array.isArray(parsed)) {
           if (Array.isArray(parsed.customShips)) {
             localStorage.setItem('yx_custom_ships_v1', JSON.stringify(parsed.customShips));
+            invalidateTelemetryShipCache();
           }
           if (parsed.customPlacements && typeof parsed.customPlacements === 'object') {
             localStorage.setItem(
@@ -650,12 +662,12 @@ export default function App() {
               onImportBackup={handleImportBackup}
               gameLogTelemetry={gameLogTelemetry}
               pendingGameLogDrafts={pendingPromptDrafts}
-              onOpenGameLogModal={() => setIsGameLogModalOpen(true)}
+              onOpenGameLogModal={handleOpenGameLogModal}
               onAcceptGameLogDraft={handleAcceptGameLogDraft}
               onDismissGameLogDraft={dismissGameLogPrompt}
               onDismissAllGameLogDrafts={dismissAllGameLogPrompts}
               telemetryBridgeState={bridgeState}
-              onOpenTelemetryBridgeModal={() => setIsTelemetryBridgeModalOpen(true)}
+              onOpenTelemetryBridgeModal={handleOpenTelemetryBridgeModal}
               activeSyncMode={activeSyncMode}
               selectedShip={selectedShip}
               communityCount={communityCount}

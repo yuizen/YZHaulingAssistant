@@ -37,51 +37,89 @@ export const ContractCard: React.FC<ContractCardProps> = React.memo(({
   onDelete,
 }) => {
   const [showCrates, setShowCrates] = React.useState(false);
-  const totalSCU = contract.payloads.reduce((sum, p) => sum + p.qtySCU, 0);
-  const auecPerSCU = totalSCU > 0 ? Math.round(contract.payout / totalSCU) : 0;
+  const {
+    totalSCU,
+    auecPerSCU,
+    collectedCount,
+    totalBoxes,
+    commodityName,
+    pickups,
+    destinations,
+    collectedSCU,
+    deliveredSCU,
+    pendingDeliverySCU,
+    toCollectSCU,
+    inHoldSCU,
+    deliveryState,
+    deliveredSizeEntries,
+    pendingSizeEntries,
+    isDone,
+    progressPercent,
+    contractSizeCounts,
+  } = React.useMemo(() => {
+    const _totalSCU = contract.payloads.reduce((sum, p) => sum + p.qtySCU, 0);
+    const _auecPerSCU = _totalSCU > 0 ? Math.round(contract.payout / _totalSCU) : 0;
 
-  const collectedCount = contract.containers.filter((b) => b.collected).length;
-  const totalBoxes = contract.containers.length;
+    const _collectedCount = contract.containers.filter((b) => b.collected).length;
+    const _totalBoxes = contract.containers.length;
 
-  // Primary payload summary
-  const primaryPayload = contract.payloads[0];
-  const commodityName = primaryPayload?.commodity || 'Cargo';
+    const primaryPayload = contract.payloads[0];
+    const _commodityName = primaryPayload?.commodity || 'Cargo';
 
-  const pickups = primaryPayload?.pickups && primaryPayload.pickups.length > 0
-    ? primaryPayload.pickups
-    : primaryPayload?.origin
-    ? [{ id: 'legacy-pickup', location: primaryPayload.origin, scu: totalSCU, completed: collectedCount >= totalBoxes && totalBoxes > 0, commodity: commodityName }]
-    : [];
+    const _pickups =
+      primaryPayload?.pickups && primaryPayload.pickups.length > 0
+        ? primaryPayload.pickups
+        : primaryPayload?.origin
+        ? [{ id: 'legacy-pickup', location: primaryPayload.origin, scu: _totalSCU, completed: _collectedCount >= _totalBoxes && _totalBoxes > 0, commodity: _commodityName }]
+        : [];
 
-  const destinations = primaryPayload?.destinations && primaryPayload.destinations.length > 0
-    ? primaryPayload.destinations
-    : primaryPayload?.destination
-    ? [{ id: 'legacy-destination', location: primaryPayload.destination, scu: totalSCU, completed: contract.status === 'completed', commodity: commodityName }]
-    : [];
+    const _destinations =
+      primaryPayload?.destinations && primaryPayload.destinations.length > 0
+        ? primaryPayload.destinations
+        : primaryPayload?.destination
+        ? [{ id: 'legacy-destination', location: primaryPayload.destination, scu: _totalSCU, completed: contract.status === 'completed', commodity: _commodityName }]
+        : [];
 
-  const summary = getContractDeliverySummary(contract);
-  const collectedSCU = summary.collectedSCU;
-  const deliveredSCU = summary.deliveredSCU;
-  const pendingDeliverySCU = summary.pendingDeliverySCU;
-  const toCollectSCU = summary.toCollectSCU;
-  const inHoldSCU = summary.inHoldSCU;
-  const deliveryState = summary.deliveryState;
-  const deliveredSizeEntries = getSortedSizeCountEntries(summary.deliveredSizeCounts);
-  const pendingSizeEntries = getSortedSizeCountEntries(summary.pendingSizeCounts);
+    const summary = getContractDeliverySummary(contract);
+    const _collectedSCU = summary.collectedSCU;
+    const _deliveredSCU = summary.deliveredSCU;
 
-  const allPickupsDone = pickups.length === 0 ? (collectedCount >= totalBoxes && totalBoxes > 0) : pickups.every((p) => p.completed);
-  const allDestsDone = destinations.length > 0 && destinations.every((d) => d.completed);
-  const isDone = contract.status === 'completed' || (allPickupsDone && allDestsDone);
-  const totalOps = totalSCU * 2;
-  const currentOps = collectedSCU + deliveredSCU;
-  const rawProgress = totalOps > 0 ? Math.floor((currentOps / totalOps) * 100) : 0;
-  const progressPercent = isDone ? 100 : Math.min(99, rawProgress);
+    const allPickupsDone =
+      _pickups.length === 0 ? (_collectedCount >= _totalBoxes && _totalBoxes > 0) : _pickups.every((p) => p.completed);
+    const allDestsDone = _destinations.length > 0 && _destinations.every((d) => d.completed);
+    const _isDone = contract.status === 'completed' || (allPickupsDone && allDestsDone);
+    const totalOps = _totalSCU * 2;
+    const currentOps = _collectedSCU + _deliveredSCU;
+    const rawProgress = totalOps > 0 ? Math.floor((currentOps / totalOps) * 100) : 0;
+    const _progressPercent = _isDone ? 100 : Math.min(99, rawProgress);
 
-  const contractSizeCounts = getSortedSizeCountEntries(
-    contract.containers && contract.containers.length > 0
-      ? getContainerCountsFromBoxes(contract.containers)
-      : getContainerSizeCounts(totalSCU, contract.maxBox || 32)
-  );
+    const _contractSizeCounts = getSortedSizeCountEntries(
+      contract.containers && contract.containers.length > 0
+        ? getContainerCountsFromBoxes(contract.containers)
+        : getContainerSizeCounts(_totalSCU, contract.maxBox || 32)
+    );
+
+    return {
+      totalSCU: _totalSCU,
+      auecPerSCU: _auecPerSCU,
+      collectedCount: _collectedCount,
+      totalBoxes: _totalBoxes,
+      commodityName: _commodityName,
+      pickups: _pickups,
+      destinations: _destinations,
+      collectedSCU: _collectedSCU,
+      deliveredSCU: _deliveredSCU,
+      pendingDeliverySCU: summary.pendingDeliverySCU,
+      toCollectSCU: summary.toCollectSCU,
+      inHoldSCU: summary.inHoldSCU,
+      deliveryState: summary.deliveryState,
+      deliveredSizeEntries: getSortedSizeCountEntries(summary.deliveredSizeCounts),
+      pendingSizeEntries: getSortedSizeCountEntries(summary.pendingSizeCounts),
+      isDone: _isDone,
+      progressPercent: _progressPercent,
+      contractSizeCounts: _contractSizeCounts,
+    };
+  }, [contract]);
 
   return (
     <div className="bg-[#191f26] border border-[#212831] hover:border-[#3b4654] rounded-2xl p-5 md:p-6 transition-all duration-200 shadow-lg space-y-5">

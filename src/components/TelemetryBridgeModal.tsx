@@ -46,7 +46,7 @@ export const TelemetryBridgeModal: React.FC<TelemetryBridgeModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0b0e12]/88">
       <div className="relative w-full max-w-lg bg-[#191f26] border border-[#3b4654] rounded-2xl shadow-2xl p-6 text-slate-200 space-y-4">
         {/* Header */}
         <div className="flex items-start justify-between pb-3 border-b border-[#2c3540]">

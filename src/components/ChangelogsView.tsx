@@ -61,7 +61,7 @@ const FILTER_OPTIONS: { id: FilterOption; label: string }[] = [
   { id: 'fix', label: 'FIXES' },
 ];
 
-export const ChangelogsView: React.FC = () => {
+export const ChangelogsView: React.FC = React.memo(() => {
   const [categoryFilter, setCategoryFilter] = useState<FilterOption>('all');
 
   const totalEntriesCount = useMemo(
@@ -213,4 +213,4 @@ export const ChangelogsView: React.FC = () => {
       </div>
     </div>
   );
-};
+});
