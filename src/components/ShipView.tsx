@@ -36,6 +36,8 @@ import {
   Trash2,
   ExternalLink,
   Ban,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 
 interface ShipViewProps {
@@ -73,7 +75,7 @@ const getCommodityColor = (commodity: string) => {
       border: 'border-amber-600/70',
       text: 'text-amber-300',
       badge: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
-      accent: '#d97706',
+      accent: '#ad681a',
     };
   }
   if (norm.includes('beryl') || norm.includes('agricium') || norm.includes('quartz')) {
@@ -82,7 +84,7 @@ const getCommodityColor = (commodity: string) => {
       border: 'border-emerald-500/70',
       text: 'text-emerald-300',
       badge: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
-      accent: '#10b981',
+      accent: '#3ba878',
     };
   }
   if (norm.includes('laranite') || norm.includes('titanium') || norm.includes('diamond')) {
@@ -91,7 +93,7 @@ const getCommodityColor = (commodity: string) => {
       border: 'border-cyan-500/70',
       text: 'text-cyan-300',
       badge: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40',
-      accent: '#06b6d4',
+      accent: '#5b9bd5',
     };
   }
   if (norm.includes('med') || norm.includes('pharma') || norm.includes('vaccine')) {
@@ -100,7 +102,7 @@ const getCommodityColor = (commodity: string) => {
       border: 'border-rose-500/70',
       text: 'text-rose-300',
       badge: 'bg-rose-500/20 text-rose-300 border-rose-500/40',
-      accent: '#f43f5e',
+      accent: '#c95b5b',
     };
   }
   if (norm.includes('quant') || norm.includes('helium') || norm.includes('hydrogen')) {
@@ -109,7 +111,7 @@ const getCommodityColor = (commodity: string) => {
       border: 'border-purple-500/70',
       text: 'text-purple-300',
       badge: 'bg-purple-500/20 text-purple-300 border-purple-500/40',
-      accent: '#a855f7',
+      accent: '#c87b22',
     };
   }
   return {
@@ -117,7 +119,7 @@ const getCommodityColor = (commodity: string) => {
     border: 'border-teal-500/70',
     text: 'text-teal-300',
     badge: 'bg-teal-500/20 text-teal-300 border-teal-500/40',
-    accent: '#14b8a6',
+    accent: '#5b9bd5',
   };
 };
 
@@ -164,6 +166,7 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
 
   // Secure Vault Override (default FALSE: secure vaults excluded from hauling)
   const [unlockVaultOverride, setUnlockVaultOverride] = useState<boolean>(false);
+  const [showCrateLimits, setShowCrateLimits] = useState<boolean>(false);
 
   // Persistent per-ship manual drag-and-drop crate placements: { [shipId]: { [crateId]: bayId | 'unassigned' } }
   const [customPlacementsByShip, setCustomPlacementsByShip] = useState<Record<string, Record<string, string>>>(() => {
@@ -466,79 +469,64 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
             <Boxes className="w-6 h-6 text-teal-400" />
             <span>CARGO BAY GRID SIMULATOR</span>
           </h1>
-          <p className="text-xs tracking-widest text-slate-400 font-mono mt-0.5">
-            SC-CARGO.SPACE MAG-LOCK GRID DIMENSIONS &amp; DRAG-AND-DROP STACKING
+          <p className="text-xs tracking-wider text-slate-400 font-mono mt-0.5">
+            Pick your ship, check cargo fit, and drag crates between bays
           </p>
         </div>
 
         <button
           onClick={onGoToNavMap}
-          className="px-3.5 py-1.5 rounded-xl bg-[#112429] hover:bg-[#16353d] border border-teal-500/40 hover:border-teal-400 text-teal-300 font-mono text-xs font-bold transition-all cursor-pointer flex items-center gap-2 self-start sm:self-auto shadow-[0_0_12px_rgba(56,217,185,0.15)]"
+          className="px-3.5 py-1.5 rounded-xl bg-[#1c2630] hover:bg-[#1c2630] border border-teal-500/40 hover:border-teal-400 text-teal-300 font-mono text-xs font-bold transition-all cursor-pointer flex items-center gap-2 self-start sm:self-auto"
         >
-          <span>PLOT SHIP MANIFEST ON MAP</span>
+          <span>PLOT ROUTE ON MAP</span>
           <ArrowRight className="w-3.5 h-3.5" />
         </button>
       </div>
 
-      {/* Top 4 KPI Telemetry Strip */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <div className="bg-[#0b1220] border border-[#1b2b45] rounded-xl p-3.5 relative overflow-hidden">
+      {/* Top 3 KPI Summary Strip (Capacity bar lives once inside the Ship card below) */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="bg-[#191f26] border border-[#2c3540] rounded-xl p-3.5 relative overflow-hidden">
           <div className="text-[10px] uppercase font-mono tracking-wider text-teal-400 font-bold flex items-center justify-between">
-            <span>SCU IN HOLD (LOADED)</span>
+            <span>Loaded in Hold</span>
             <CheckCircle2 className="w-3.5 h-3.5 text-teal-400" />
           </div>
-          <div className="text-2xl font-bold font-mono text-[#38d9b9] tabular-nums mt-1">
-            {scuCollected}
+          <div className="text-2xl font-bold font-mono text-[#d98a2b] tabular-nums mt-1">
+            {scuCollected} <span className="text-xs font-normal text-teal-400/80">SCU</span>
           </div>
           <div className="text-[10px] text-slate-400 font-mono">
-            {allCratesList.length - unassignedCrates.length} crates snapped · {unassignedCrates.length} off-grid
+            {allCratesList.length - unassignedCrates.length} crates fit on grid
+            {unassignedCrates.length > 0 ? ` · ${unassignedCrates.length} don't fit` : ''}
           </div>
         </div>
 
-        <div className="bg-[#0b1220] border border-[#1b2b45] rounded-xl p-3.5 relative overflow-hidden">
+        <div className="bg-[#191f26] border border-[#2c3540] rounded-xl p-3.5 relative overflow-hidden">
           <div className="text-[10px] uppercase font-mono tracking-wider text-amber-400 font-bold flex items-center justify-between">
-            <span>SCU PENDING PICKUP</span>
+            <span>Pending Pickup</span>
             <Box className="w-3.5 h-3.5 text-amber-400" />
           </div>
-          <div className="text-2xl font-bold font-mono text-[#f6b245] tabular-nums mt-1">
-            {scuPending}
-          </div>
-          <div className="text-[10px] text-slate-400 font-mono">SCU awaiting collection</div>
-        </div>
-
-        <div className="bg-[#0b1220] border border-[#1b2b45] rounded-xl p-3.5 relative overflow-hidden">
-          <div className="text-[10px] uppercase font-mono tracking-wider text-slate-400 flex items-center justify-between">
-            <span>HAULABLE CAPACITY</span>
-            {vaultSCU > 0 && <Shield className="w-3.5 h-3.5 text-amber-400" />}
-          </div>
-          <div className="text-2xl font-bold font-mono text-white tabular-nums mt-1">
-            {totalShipSCU} / {effectiveHaulCap}
+          <div className="text-2xl font-bold font-mono text-[#d98a2b] tabular-nums mt-1">
+            {scuPending} <span className="text-xs font-normal text-amber-400/80">SCU</span>
           </div>
           <div className="text-[10px] text-slate-400 font-mono">
-            {effectiveHaulCap - totalShipSCU >= 0
-              ? `${effectiveHaulCap - totalShipSCU} SCU free`
-              : `${Math.abs(effectiveHaulCap - totalShipSCU)} SCU OVER LIMIT`}
-            {scuDelivered > 0 ? ` · ${scuDelivered} SCU delivered` : ''}
-            {manualOnlySCU > 0 ? ` · +${manualOnlySCU} elev. manual` : ''}
-            {vaultSCU > 0 && !unlockVaultOverride ? ` · +${vaultSCU} vault excl.` : ''}
+            {scuDelivered > 0 ? `${scuDelivered} SCU already delivered` : 'Waiting at pickup stations'}
           </div>
         </div>
 
-        <div className="bg-[#0b1220] border border-[#1b2b45] rounded-xl p-3.5 relative overflow-hidden">
+        <div className="bg-[#191f26] border border-[#2c3540] rounded-xl p-3.5 relative overflow-hidden">
           <div className="text-[10px] uppercase font-mono tracking-wider text-slate-400">
-            TOTAL MANIFEST PAYOUT
+            Manifest Payout
           </div>
-          <div className="text-2xl font-bold font-mono text-[#f6b245] tabular-nums mt-1">
-            {formatAuec(totalPayout)}
+          <div className="text-2xl font-bold font-mono text-[#d98a2b] tabular-nums mt-1">
+            {formatAuec(totalPayout)} <span className="text-xs font-normal text-amber-400/80">aUEC</span>
           </div>
           <div className="text-[10px] text-slate-400 font-mono">
-            Across {shipContracts.length} active contract{shipContracts.length === 1 ? '' : 's'}
+            Across {shipContracts.length} contract{shipContracts.length === 1 ? '' : 's'} on ship
           </div>
         </div>
       </div>
 
       {/* Ship Selector & Fleet Configuration */}
-      <div className="bg-[#0b1220] border border-[#1b2b45] rounded-xl p-5 space-y-4">
+      <div className="bg-[#191f26] border border-[#2c3540] rounded-xl p-5 space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
           <div>
             <div className="flex items-center justify-between mb-1">
@@ -548,7 +536,7 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
               <button
                 type="button"
                 onClick={() => setIsAddShipModalOpen(true)}
-                className="text-[10px] font-mono text-teal-300 hover:text-white flex items-center gap-1 bg-[#132238] px-2 py-0.5 rounded border border-teal-500/30 transition-colors cursor-pointer"
+                className="text-[10px] font-mono text-teal-300 hover:text-white flex items-center gap-1 bg-[#212831] px-2 py-0.5 rounded border border-teal-500/30 transition-colors cursor-pointer"
               >
                 <Plus className="w-3 h-3" />
                 <span>Add Ship</span>
@@ -559,7 +547,7 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
               <div
                 data-ship-trigger="true"
                 onClick={() => setIsShipDropdownOpen(!isShipDropdownOpen)}
-                className="w-full bg-[#070c16] border border-[#1d2d48] hover:border-teal-400 rounded-lg px-3 py-2 text-sm text-white font-mono flex items-center justify-between cursor-pointer transition-colors"
+                className="w-full bg-[#151a20] border border-[#2c3540] hover:border-teal-400 rounded-lg px-3 py-2 text-sm text-white font-mono flex items-center justify-between cursor-pointer transition-colors"
               >
                 <div className="flex items-center gap-2 truncate">
                   <span className="font-bold text-white truncate">{selectedShip.name}</span>
@@ -569,7 +557,7 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
                     </span>
                   )}
                   <span className="text-teal-400 text-xs font-bold shrink-0">
-                    ({haulableSCU} SCU{manualOnlySCU > 0 ? ` + ${manualOnlySCU}M` : ''}{vaultSCU > 0 ? ` + ${vaultSCU}V` : ''})
+                    ({haulableSCU} SCU)
                   </span>
                 </div>
                 <Search className="w-3.5 h-3.5 text-slate-400 shrink-0 ml-1" />
@@ -578,9 +566,9 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
               {isShipDropdownOpen && (
                 <div
                   data-ship-dropdown="true"
-                  className="absolute top-full left-0 right-0 mt-1 max-h-64 overflow-y-auto bg-[#070d18] border border-teal-500/40 rounded-xl shadow-2xl z-50 divide-y divide-[#17253b]"
+                  className="absolute top-full left-0 right-0 mt-1 max-h-64 overflow-y-auto bg-[#151a20] border border-teal-500/40 rounded-xl shadow-2xl z-50 divide-y divide-[#212831]"
                 >
-                  <div className="p-2 sticky top-0 bg-[#070d18] border-b border-[#17253b] z-10">
+                  <div className="p-2 sticky top-0 bg-[#151a20] border-b border-[#212831] z-10">
                     <div className="relative">
                       <input
                         type="text"
@@ -588,13 +576,13 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
                         value={shipFilter}
                         onChange={(e) => setShipFilter(e.target.value)}
                         placeholder="Search ship (e.g. Ironclad, C2, Caterpillar)..."
-                        className="w-full bg-[#0a1220] border border-[#1e304f] focus:border-teal-400 rounded-lg pl-7 pr-3 py-1.5 text-xs text-white font-mono focus:outline-none"
+                        className="w-full bg-[#191f26] border border-[#2c3540] focus:border-teal-400 rounded-lg pl-7 pr-3 py-1.5 text-xs text-white font-mono focus:outline-none"
                       />
                       <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2 top-2 pointer-events-none" />
                     </div>
                   </div>
 
-                  <div className="divide-y divide-[#132035]">
+                  <div className="divide-y divide-[#212831]">
                     {filteredFleet.map((ship) => {
                       const sHaul = getShipHaulingCapacity(ship, false);
                       const sVault = getShipVaultCapacity(ship);
@@ -612,7 +600,7 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
                           className={`w-full text-left px-3 py-2 text-xs font-mono flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                             ship.id === selectedShip.id
                               ? 'bg-teal-500/20 text-teal-300 font-bold'
-                              : 'text-slate-200 hover:bg-[#122036] hover:text-teal-300'
+                              : 'text-slate-200 hover:bg-[#212831] hover:text-teal-300'
                           }`}
                         >
                           <div className="min-w-0">
@@ -631,8 +619,11 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
                               {sHaul} SCU
                             </span>
                             {sVault > 0 && (
-                              <span className="text-amber-300 text-[10px] bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/30">
-                                +{sVault}V
+                              <span
+                                title="Secure Vault capacity (excluded from normal hauling by default)"
+                                className="text-amber-300 text-[10px] bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/30"
+                              >
+                                +{sVault} vault
                               </span>
                             )}
                           </div>
@@ -682,7 +673,7 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
               href="https://sc-cargo.space/"
               target="_blank"
               rel="noopener noreferrer"
-              className="p-2 rounded-lg bg-[#070d18] border border-teal-500/30 text-teal-400 hover:text-white hover:border-teal-400 transition-colors"
+              className="p-2 rounded-lg bg-[#151a20] border border-teal-500/30 text-teal-400 hover:text-white hover:border-teal-400 transition-colors"
               title="Reference sc-cargo.space 3D cargo grid specifications"
             >
               <ExternalLink className="w-4 h-4" />
@@ -691,19 +682,26 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
         </div>
 
         {/* Capacity Bar & Vault Exclusion Notice */}
-        <div className="space-y-1.5 pt-2 border-t border-[#182740]">
+        <div className="space-y-1.5 pt-2 border-t border-[#2c3540]">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
-            <span className="text-slate-300">
-              Haulable Cargo Deck: <strong className="text-white font-bold">{totalShipSCU}</strong> /{' '}
-              {effectiveHaulCap} SCU
-              {(vaultSCU > 0 || manualOnlySCU > 0) && (
-                <span className="text-[11px] text-amber-300/90 ml-2">
-                  ({selectedShip.cargoSCU} total
-                  {manualOnlySCU > 0 ? ` · ${manualOnlySCU} SCU Manual-Only Elevators Excluded` : ''}
-                  {vaultSCU > 0 ? ` · ${vaultSCU} SCU Secure Vault ${unlockVaultOverride ? 'Unlocked' : 'Excluded'}` : ''})
+              <span className="text-slate-300">
+                Cargo Load: <strong className="text-white font-bold">{totalShipSCU}</strong> /{' '}
+                {effectiveHaulCap} SCU
+                <span className="text-slate-400 ml-2">
+                  {effectiveHaulCap - totalShipSCU >= 0
+                    ? `(${effectiveHaulCap - totalShipSCU} SCU free)`
+                    : `(${Math.abs(effectiveHaulCap - totalShipSCU)} SCU over limit)`}
                 </span>
-              )}
-            </span>
+                {(vaultSCU > 0 || manualOnlySCU > 0) && (
+                  <span
+                    className="text-[11px] text-amber-300/90 ml-2"
+                    title="Excluded from default hauling capacity because these bays cannot be auto-loaded via freight elevator"
+                  >
+                    {manualOnlySCU > 0 ? `· ${manualOnlySCU} SCU Manual-only` : ''}
+                    {vaultSCU > 0 ? ` · ${vaultSCU} SCU Secure Vault ${unlockVaultOverride ? '(unlocked)' : '(excluded)'}` : ''}
+                  </span>
+                )}
+              </span>
             <span
               className={`font-bold ${
                 isOverloaded
@@ -717,12 +715,10 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
             </span>
           </div>
 
-          <div className="w-full h-2.5 rounded-full bg-[#070d17] border border-[#1c2e48] overflow-hidden p-0.5">
+          <div className="w-full h-2.5 rounded-full bg-[#151a20] border border-[#2c3540] overflow-hidden p-0.5">
             <div
               className={`h-full rounded-full transition-all duration-300 ${
-                isOverloaded
-                  ? 'bg-red-500 shadow-[0_0_12px_rgba(239,68,68,0.5)]'
-                  : 'bg-gradient-to-r from-teal-500 to-[#38d9b9] shadow-[0_0_12px_rgba(56,217,185,0.4)]'
+                isOverloaded ? 'bg-[#e06d32]' : 'bg-[#3ba878]'
               }`}
               style={{ width: `${capacityPercent}%` }}
             />
@@ -739,18 +735,43 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
         </div>
       </div>
 
-      {/* Crate Decomposition & Grid Limits Bar */}
-      <div className="bg-[#0b1220] border border-[#1b2b45] rounded-xl p-4 space-y-3">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-[#182740]">
-          <div>
-            <div className="text-xs font-mono font-bold text-teal-400 uppercase tracking-wider flex items-center gap-2">
-              <Layers className="w-4 h-4 text-teal-400" />
-              <span>LOADED SCU CRATE BREAKDOWN &amp; GRID LIMITS</span>
+      {/* Collapsible Crate Decomposition & Grid Limits Bar (collapsed by default) */}
+      <div className="bg-[#191f26] border border-[#2c3540] rounded-xl p-4 space-y-3">
+        <div
+          className={`flex flex-col md:flex-row md:items-center justify-between gap-3 ${
+            showCrateLimits ? 'pb-3 border-b border-[#2c3540]' : ''
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => setShowCrateLimits((prev) => !prev)}
+            aria-expanded={showCrateLimits}
+            className="text-left flex items-center gap-2 cursor-pointer group"
+          >
+            {showCrateLimits ? (
+              <ChevronUp className="w-4 h-4 text-teal-400 shrink-0" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-teal-400 shrink-0" />
+            )}
+            <div>
+              <div className="text-xs font-mono font-bold text-teal-400 uppercase tracking-wider flex items-center gap-2 flex-wrap group-hover:text-teal-300">
+                <Layers className="w-3.5 h-3.5 text-teal-400" />
+                <span>Crate Breakdown &amp; Grid Limits</span>
+                {unassignedCrates.length > 0 ? (
+                  <span className="text-[10px] px-2 py-0.5 rounded bg-red-500/20 text-red-300 border border-red-500/50 normal-case">
+                    {unassignedCrates.length} crate{unassignedCrates.length === 1 ? '' : 's'} off-grid
+                  </span>
+                ) : (
+                  <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-950/60 text-emerald-300 border border-emerald-700/40 normal-case">
+                    {allCratesList.length} crate{allCratesList.length === 1 ? '' : 's'} fit
+                  </span>
+                )}
+              </div>
+              <div className="text-[11px] font-mono text-slate-400 mt-0.5">
+                {showCrateLimits ? 'Hide per-size grid limits' : 'Show 32→1 SCU crate counts vs. ship grid max'}
+              </div>
             </div>
-            <div className="text-[11px] font-mono text-slate-400 mt-0.5">
-              Physical crate counts compared against sc-cargo.space ship grid max container capacity
-            </div>
-          </div>
+          </button>
 
           {/* Controls: Secure Vault Lock Toggle + Sim Mode Switcher */}
           <div className="flex items-center gap-2.5 flex-wrap">
@@ -761,93 +782,92 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
                 className={`px-2.5 py-1.5 rounded-lg text-[11px] font-mono font-bold border flex items-center gap-1.5 transition-all cursor-pointer ${
                   unlockVaultOverride
                     ? 'bg-amber-500/20 text-amber-300 border-amber-500/50'
-                    : 'bg-[#070d17] text-slate-400 hover:text-amber-300 border-[#1a2c47]'
+                    : 'bg-[#151a20] text-slate-400 hover:text-amber-300 border-[#2c3540]'
                 }`}
-                title="By default, Secure Vaults are excluded while hauling. Toggle to inspect/allow manual small-crate stowing."
+                title="Secure Vaults are excluded while hauling by default because they hold smaller manual crates. Toggle to allow stowing."
               >
                 {unlockVaultOverride ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
                 <span>{unlockVaultOverride ? `Vault Unlocked (+${vaultSCU} SCU)` : `Secure Vault Excluded (${vaultSCU} SCU)`}</span>
               </button>
             )}
 
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] font-mono text-slate-400 uppercase">Sim Mode:</span>
-              <div className="bg-[#070d17] p-1 rounded-lg border border-[#1a2c47] flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setSimFilter('collected')}
-                  className={`px-2.5 py-1 rounded text-[11px] font-mono font-bold transition-all cursor-pointer ${
-                    simFilter === 'collected'
-                      ? 'bg-teal-500/20 text-teal-300 border border-teal-500/40 shadow-[0_0_8px_rgba(56,217,185,0.2)]'
-                      : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  IN HOLD ONLY ({scuCollected} SCU)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSimFilter('projected')}
-                  className={`px-2.5 py-1 rounded text-[11px] font-mono font-bold transition-all cursor-pointer ${
-                    simFilter === 'projected'
-                      ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-[0_0_8px_rgba(245,158,11,0.2)]'
-                      : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  FULL MANIFEST ({totalShipSCU} SCU)
-                </button>
-              </div>
+            <div className="bg-[#151a20] p-1 rounded-lg border border-[#2c3540] flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setSimFilter('collected')}
+                className={`px-2.5 py-1 rounded text-[11px] font-mono font-bold transition-all cursor-pointer ${
+                  simFilter === 'collected'
+                    ? 'bg-teal-500/20 text-teal-300 border border-teal-500/40'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                In Hold ({scuCollected} SCU)
+              </button>
+              <button
+                type="button"
+                onClick={() => setSimFilter('projected')}
+                className={`px-2.5 py-1 rounded text-[11px] font-mono font-bold transition-all cursor-pointer ${
+                  simFilter === 'projected'
+                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Full Manifest ({totalShipSCU} SCU)
+              </button>
             </div>
           </div>
         </div>
 
-        {/* Crate Tiles: 32, 24, 16, 8, 4, 2, 1 SCU with Ship Max Capacity Check */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
-          {[32, 24, 16, 8, 4, 2, 1].map((boxSize) => {
-            const count = crateBreakdown[boxSize] || 0;
-            const totalVol = count * boxSize;
-            const maxOnShip = shipMaxSizeCounts[boxSize] || 0;
-            const overGridLimit = count > maxOnShip;
+        {/* Crate Tiles: rendered only when expanded */}
+        {showCrateLimits && (
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+            {[32, 24, 16, 8, 4, 2, 1].map((boxSize) => {
+              const count = crateBreakdown[boxSize] || 0;
+              const totalVol = count * boxSize;
+              const maxOnShip = shipMaxSizeCounts[boxSize] || 0;
+              const overGridLimit = count > maxOnShip;
 
-            return (
-              <div
-                key={boxSize}
-                className={`rounded-lg p-2 border font-mono transition-all text-center ${
-                  overGridLimit
-                    ? 'bg-red-950/40 border-red-500/60 text-red-200'
-                    : count > 0
-                    ? 'bg-[#0d1728] border-teal-500/40 text-teal-200'
-                    : maxOnShip === 0
-                    ? 'bg-[#060a12] border-[#111c2d] text-slate-600 opacity-55'
-                    : 'bg-[#070c16] border-[#142338] text-slate-500 opacity-75'
-                }`}
-              >
-                <div className="text-[10px] uppercase font-bold tracking-wider">
-                  {boxSize} SCU CRATE
+              return (
+                <div
+                  key={boxSize}
+                  className={`rounded-lg p-2 border font-mono transition-all text-center ${
+                    overGridLimit
+                      ? 'bg-red-950/40 border-red-500/60 text-red-200'
+                      : count > 0
+                      ? 'bg-[#191f26] border-teal-500/40 text-teal-200'
+                      : maxOnShip === 0
+                      ? 'bg-[#151a20] border-[#212831] text-slate-600 opacity-55'
+                      : 'bg-[#151a20] border-[#212831] text-slate-500 opacity-75'
+                  }`}
+                >
+                  <div className="text-[10px] uppercase font-bold tracking-wider">
+                    {boxSize} SCU CRATE
+                  </div>
+                  <div className="text-xl font-bold font-mono text-white tabular-nums my-0.5">
+                    ×{count}
+                  </div>
+                  <div className={`text-[10px] ${overGridLimit ? 'text-red-400 font-bold' : 'text-teal-400/80'}`}>
+                    {totalVol} SCU · Max {maxOnShip}
+                  </div>
                 </div>
-                <div className="text-xl font-bold font-mono text-white tabular-nums my-0.5">
-                  ×{count}
-                </div>
-                <div className={`text-[10px] ${overGridLimit ? 'text-red-400 font-bold' : 'text-teal-400/80'}`}>
-                  {totalVol} SCU · Max {maxOnShip}
-                </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Main Cargo Bay Simulation Canvas with Constraint-Validated Drag-and-Drop */}
-      <div className="bg-[#0b1220] border border-[#1b2b45] rounded-xl p-5 space-y-4">
+      <div className="bg-[#191f26] border border-[#2c3540] rounded-xl p-5 space-y-4">
         {/* Bay Navigation Switcher Tabs + Reset Layout Button */}
-        <div className="flex items-center justify-between flex-wrap gap-2 pb-3 border-b border-[#182740]">
+        <div className="flex items-center justify-between flex-wrap gap-2 pb-3 border-b border-[#2c3540]">
           <div className="flex items-center gap-1.5 flex-wrap">
             <button
               type="button"
               onClick={() => setActiveBayId('all')}
               className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
                 activeBayId === 'all'
-                  ? 'bg-teal-500/20 text-teal-300 border border-teal-500/50 shadow-[0_0_10px_rgba(56,217,185,0.25)]'
-                  : 'bg-[#070d17] text-slate-400 hover:text-white border border-[#172740]'
+                  ? 'bg-teal-500/20 text-teal-300 border border-teal-500/50'
+                  : 'bg-[#151a20] text-slate-400 hover:text-white border border-[#2c3540]'
               }`}
             >
               <Layers className="w-3.5 h-3.5 text-teal-400" />
@@ -868,13 +888,13 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
                   onClick={() => setActiveBayId(bay.id)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
                     isSelected
-                      ? 'bg-teal-500/20 text-teal-300 border border-teal-500/50 shadow-[0_0_10px_rgba(56,217,185,0.25)]'
+                      ? 'bg-teal-500/20 text-teal-300 border border-teal-500/50'
                       : isVaultLocked || isManualBay
-                      ? 'bg-[#120e07] text-amber-400/85 border border-amber-600/35 hover:border-amber-500/60'
-                      : 'bg-[#070d17] text-slate-400 hover:text-white border border-[#172740]'
+                      ? 'bg-[#241c13] text-amber-400/85 border border-amber-600/35 hover:border-amber-500/60'
+                      : 'bg-[#151a20] text-slate-400 hover:text-white border border-[#2c3540]'
                   }`}
                 >
-                  <span className="w-2 h-2 rounded-full" style={{ backgroundColor: bay.color || '#38d9b9' }} />
+                  <span className="w-2 h-2 rounded-full" style={{ backgroundColor: bay.color || '#d98a2b' }} />
                   <span>{bay.name}</span>
                   <span className="text-[10px] text-teal-400/80 ml-1">
                     ({bayUsedSCU}/{bay.capacitySCU})
@@ -889,7 +909,7 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
               <button
                 type="button"
                 onClick={handleResetPlacements}
-                className="px-2.5 py-1 rounded-lg bg-[#0d1728] hover:bg-[#14233c] border border-teal-500/40 text-teal-300 hover:text-white flex items-center gap-1.5 cursor-pointer transition-colors"
+                className="px-2.5 py-1 rounded-lg bg-[#191f26] hover:bg-[#212831] border border-teal-500/40 text-teal-300 hover:text-white flex items-center gap-1.5 cursor-pointer transition-colors"
                 title="Clear manual drag positions and auto-pack optimally"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
@@ -898,10 +918,19 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
             )}
             <span className="text-slate-400 hidden sm:flex items-center gap-1.5">
               <GripVertical className="w-3.5 h-3.5 text-teal-400" />
-              <span>Drag crates between compatible grids</span>
+              <span>Drag crates between bays, or click to inspect/move</span>
             </span>
           </div>
         </div>
+
+        {shipContracts.length === 0 && (
+          <div className="p-6 text-center rounded-xl bg-[#151a20] border border-[#212831] font-mono text-xs space-y-1">
+            <p className="text-slate-200 font-bold">No contracts loaded on this ship yet.</p>
+            <p className="text-[11px] text-slate-400">
+              Open the <strong className="text-teal-300">Hauling</strong> tab and click <strong className="text-teal-300">+ ADD TO SHIP</strong> on a contract to preview how its crates pack here.
+            </p>
+          </div>
+        )}
 
         {/* Drop Rejection Feedback Toast */}
         {dropErrorBanner && (
@@ -942,7 +971,7 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
                 ? 'bg-amber-950/30 border-amber-400'
                 : unassignedCrates.length > 0
                 ? 'bg-red-950/20 border-red-500/50'
-                : 'bg-[#070c16] border-[#1d2e4a]'
+                : 'bg-[#151a20] border-[#2c3540]'
             }`}
           >
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
@@ -981,8 +1010,8 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
                       title={reason}
                       className={`px-2.5 py-2 rounded-lg border font-mono cursor-grab active:cursor-grabbing flex flex-col gap-1 min-w-[120px] ${
                         isInspected
-                          ? 'bg-red-950/70 border-white shadow-[0_0_10px_rgba(255,255,255,0.3)]'
-                          : 'bg-[#0a101d] border-red-500/50 hover:border-red-400'
+                          ? 'bg-red-950/70 border-white'
+                          : 'bg-[#191f26] border-red-500/50 hover:border-red-400'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
@@ -1007,7 +1036,7 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
 
         {/* Inspected Crate Telemetry Floating Ribbon + Quick Move Target Picker */}
         {inspectedCrate && (
-          <div className="bg-[#08111e] border border-teal-500/50 rounded-xl p-3 text-xs font-mono space-y-2.5 animate-fadeIn shadow-xl">
+          <div className="bg-[#191f26] border border-teal-500/50 rounded-xl p-3 text-xs font-mono space-y-2.5 animate-fadeIn shadow-xl">
             <div className="flex items-center justify-between gap-4">
               <div className="flex items-center gap-3">
                 <div className="p-2 rounded bg-teal-500/10 border border-teal-500/40 text-teal-300 font-bold text-sm">
@@ -1046,7 +1075,7 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
             </div>
 
             {/* Quick Click-to-Move Bar for Touch/Precision Control */}
-            <div className="flex items-center gap-1.5 flex-wrap pt-2 border-t border-[#162742]">
+            <div className="flex items-center gap-1.5 flex-wrap pt-2 border-t border-[#2c3540]">
               <span className="text-[10px] text-slate-500 uppercase mr-1">Move {inspectedCrate.size}-SCU to:</span>
               {shipBays.map((bay) => {
                 const isCurrent = inspectedCrate.bayId === bay.id;
@@ -1062,8 +1091,8 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
                       isCurrent
                         ? 'bg-teal-500/25 text-teal-200 border-teal-400/60 cursor-default'
                         : check.allowed
-                        ? 'bg-[#0b1628] hover:bg-teal-500/20 text-slate-200 hover:text-teal-200 border-[#1e3456] hover:border-teal-400 cursor-pointer'
-                        : 'bg-[#070b14] text-slate-600 border-[#131d2f] cursor-not-allowed line-through'
+                        ? 'bg-[#191f26] hover:bg-teal-500/20 text-slate-200 hover:text-teal-200 border-[#3b4654] hover:border-teal-400 cursor-pointer'
+                        : 'bg-[#151a20] text-slate-600 border-[#212831] cursor-not-allowed line-through'
                     }`}
                   >
                     {bay.name}
@@ -1074,7 +1103,7 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
                 <button
                   type="button"
                   onClick={() => handleMoveCrateToBay(inspectedCrate.id, 'unassigned')}
-                  className="px-2 py-1 rounded text-[10px] font-bold border bg-[#130e08] hover:bg-amber-950/60 text-amber-300 border-amber-600/40 cursor-pointer"
+                  className="px-2 py-1 rounded text-[10px] font-bold border bg-[#241c13] hover:bg-amber-950/60 text-amber-300 border-amber-600/40 cursor-pointer"
                 >
                   Unstage Off-Grid
                 </button>
@@ -1126,27 +1155,27 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
                     dragCheck
                       ? dragCheck.allowed
                         ? isDropHover
-                          ? 'bg-[#091c22] border-emerald-400 shadow-[0_0_20px_rgba(16,185,129,0.25)]'
-                          : 'bg-[#07131a] border-emerald-500/50'
+                          ? 'bg-[#1c2630] border-emerald-400'
+                          : 'bg-[#151a20] border-emerald-500/50'
                         : isDropHover
-                        ? 'bg-red-950/30 border-red-500 shadow-[0_0_16px_rgba(239,68,68,0.25)]'
-                        : 'bg-[#0a0b12] border-red-500/35 opacity-80'
+                        ? 'bg-red-950/30 border-red-500'
+                        : 'bg-[#151a20] border-red-500/35 opacity-80'
                       : isVaultLocked
-                      ? 'bg-[#0b0a08] border-amber-600/40'
-                      : 'bg-[#070d18] border-[#1b2b45]'
+                      ? 'bg-[#1b1712] border-amber-600/40'
+                      : 'bg-[#151a20] border-[#2c3540]'
                   }`}
                 >
                   {/* Bay Header */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#142338]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#212831]">
                     <div className="flex items-center gap-2 flex-wrap">
                       <div
                         className="w-2.5 h-2.5 rounded-sm shrink-0"
-                        style={{ backgroundColor: bay.color || '#38d9b9' }}
+                        style={{ backgroundColor: bay.color || '#d98a2b' }}
                       />
                       <h4 className="font-scifi text-sm font-bold text-white tracking-wider uppercase">
                         {bay.name}
                       </h4>
-                      <span className="text-[10px] font-mono text-slate-400 px-1.5 py-0.5 bg-[#0e1726] rounded border border-[#1c2d46]">
+                      <span className="text-[10px] font-mono text-slate-400 px-1.5 py-0.5 bg-[#191f26] rounded border border-[#2c3540]">
                         {bay.rows}×{bay.cols}×{bay.height} SCU · Max {bayMaxSingleBox}-SCU
                       </span>
                       {bayMax32 > 0 && !bay.isSecureVault && !bay.isManualOnly && (
@@ -1154,7 +1183,7 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
                           className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border ${
                             bayUsed32 >= bayMax32
                               ? 'bg-amber-950/60 text-amber-300 border-amber-500/40'
-                              : 'bg-[#0c1a24] text-teal-300 border-teal-500/30'
+                              : 'bg-[#191f26] text-teal-300 border-teal-500/30'
                           }`}
                         >
                           32-SCU: {bayUsed32}/{bayMax32}
@@ -1211,7 +1240,7 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
                   )}
 
                   {/* Visual Cargo Deck Grid */}
-                  <div className="relative rounded-lg bg-[#040810] border border-[#15233a] p-3 overflow-x-auto min-h-[150px]">
+                  <div className="relative rounded-lg bg-[#151a20] border border-[#212831] p-3 overflow-x-auto min-h-[150px]">
                     <div className="absolute inset-0 bg-[radial-gradient(#182844_1px,transparent_1px)] [background-size:16px_16px] opacity-40 pointer-events-none" />
 
                     {crates.length === 0 ? (
@@ -1288,7 +1317,7 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
                                 isBeingDragged
                                   ? 'opacity-45 border-dashed border-white'
                                   : isInspected
-                                  ? 'border-white shadow-[0_0_12px_rgba(255,255,255,0.4)] scale-[1.02]'
+                                  ? 'border-white scale-[1.02]'
                                   : colTheme.border
                               } rounded-lg p-2 flex flex-col justify-between transition-all cursor-grab active:cursor-grabbing relative group select-none`}
                             >
@@ -1328,8 +1357,8 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
       </div>
 
       {/* Loaded Manifest Contracts */}
-      <div className="bg-[#0b1220] border border-[#1b2b45] rounded-xl p-5 space-y-4">
-        <div className="flex items-center justify-between pb-2 border-b border-[#182740]">
+      <div className="bg-[#191f26] border border-[#2c3540] rounded-xl p-5 space-y-4">
+        <div className="flex items-center justify-between pb-2 border-b border-[#2c3540]">
           <div>
             <h3 className="font-scifi text-base font-bold text-white tracking-wider flex items-center gap-2">
               <Rocket className="w-4 h-4 text-teal-400" />
@@ -1348,7 +1377,7 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
         </div>
 
         {shipContracts.length === 0 ? (
-          <div className="p-6 text-center text-xs font-mono text-slate-400 bg-[#070d18] rounded-xl border border-[#17253b]">
+          <div className="p-6 text-center text-xs font-mono text-slate-400 bg-[#151a20] rounded-xl border border-[#212831]">
             No contracts currently loaded on {selectedShip.name}. Go to the Hauling tab and click &quot;+ ADD TO SHIP&quot; on any contract to allocate cargo.
           </div>
         ) : (
@@ -1384,7 +1413,7 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
               return (
                 <div
                   key={c.id}
-                  className="bg-[#070d18] border border-[#182740] hover:border-teal-500/40 rounded-xl p-3.5 space-y-2.5 text-xs font-mono transition-all"
+                  className="bg-[#151a20] border border-[#2c3540] hover:border-teal-500/40 rounded-xl p-3.5 space-y-2.5 text-xs font-mono transition-all"
                 >
                   <div className="flex items-start justify-between">
                     <div>
@@ -1406,11 +1435,11 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
                   </div>
 
                   <div className="grid grid-cols-2 gap-2 text-[10px]">
-                    <div className="bg-[#040810] border border-[#15233a] p-1.5 rounded flex items-center justify-between">
+                    <div className="bg-[#151a20] border border-[#212831] p-1.5 rounded flex items-center justify-between">
                       <span className="text-slate-400">In Hold:</span>
                       <strong className="text-teal-300 font-bold">{cInHold} SCU</strong>
                     </div>
-                    <div className="bg-[#040810] border border-[#15233a] p-1.5 rounded flex items-center justify-between">
+                    <div className="bg-[#151a20] border border-[#212831] p-1.5 rounded flex items-center justify-between">
                       <span className="text-slate-400">To Collect:</span>
                       <strong className="text-amber-400 font-bold">{cPendingToCollect} SCU</strong>
                     </div>
@@ -1425,9 +1454,9 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
       {/* Add Custom Ship Modal */}
       {isAddShipModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-          <div className="relative w-full max-w-md bg-[#0b1322] border border-[#1d2f4d] rounded-2xl shadow-2xl p-6 text-slate-200">
-            <div className="flex items-center justify-between pb-3 border-b border-[#182740]">
-              <h3 className="font-scifi text-lg font-bold text-[#38d9b9] flex items-center gap-2">
+          <div className="relative w-full max-w-md bg-[#191f26] border border-[#2c3540] rounded-2xl shadow-2xl p-6 text-slate-200">
+            <div className="flex items-center justify-between pb-3 border-b border-[#2c3540]">
+              <h3 className="font-scifi text-lg font-bold text-[#d98a2b] flex items-center gap-2">
                 <Rocket className="w-4 h-4" />
                 <span>ADD CUSTOM SHIP</span>
               </h3>
@@ -1450,7 +1479,7 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
                   onChange={(e) => setCustomShipName(e.target.value)}
                   placeholder="e.g. RSI Polaris, Zeus MR, Carrack..."
                   required
-                  className="w-full bg-[#070c16] border border-[#1d2d48] rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-teal-400"
+                  className="w-full bg-[#151a20] border border-[#2c3540] rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-teal-400"
                 />
               </div>
 
@@ -1463,7 +1492,7 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
                   value={customManufacturer}
                   onChange={(e) => setCustomManufacturer(e.target.value)}
                   placeholder="e.g. Drake Interplanetary, RSI, Crusader..."
-                  className="w-full bg-[#070c16] border border-[#1d2d48] rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-teal-400"
+                  className="w-full bg-[#151a20] border border-[#2c3540] rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-teal-400"
                 />
               </div>
 
@@ -1478,7 +1507,7 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
                     onChange={(e) => setCustomSCU(e.target.value === '' ? '' : Number(e.target.value))}
                     placeholder="e.g. 576"
                     required
-                    className="w-full bg-[#070c16] border border-[#1d2d48] rounded-lg px-3 py-2 text-teal-300 font-mono font-bold focus:outline-none focus:border-teal-400"
+                    className="w-full bg-[#151a20] border border-[#2c3540] rounded-lg px-3 py-2 text-teal-300 font-mono font-bold focus:outline-none focus:border-teal-400"
                   />
                 </div>
 
@@ -1489,7 +1518,7 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
                   <select
                     value={customMaxBox}
                     onChange={(e) => setCustomMaxBox(Number(e.target.value))}
-                    className="w-full bg-[#070c16] border border-[#1d2d48] rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-teal-400"
+                    className="w-full bg-[#151a20] border border-[#2c3540] rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-teal-400"
                   >
                     <option value={32}>32 SCU</option>
                     <option value={24}>24 SCU</option>
@@ -1511,13 +1540,13 @@ export const ShipView: React.FC<ShipViewProps> = React.memo(({
                   value={customGridConfig}
                   onChange={(e) => setCustomGridConfig(e.target.value)}
                   placeholder="e.g. Double-deck hydraulic elevator cargo bay"
-                  className="w-full bg-[#070c16] border border-[#1d2d48] rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-teal-400"
+                  className="w-full bg-[#151a20] border border-[#2c3540] rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-teal-400"
                 />
               </div>
 
               <button
                 type="submit"
-                className="w-full py-2.5 rounded-xl bg-[#38d9b9] hover:bg-[#43e6c5] text-[#05171a] font-bold text-xs flex items-center justify-center gap-1.5 shadow-lg transition-all cursor-pointer mt-2"
+                className="w-full py-2.5 rounded-xl bg-[#d98a2b] hover:bg-[#e59a3e] text-[#12161b] font-bold text-xs flex items-center justify-center gap-1.5 shadow-lg transition-all cursor-pointer mt-2"
               >
                 <Plus className="w-4 h-4" />
                 <span>SAVE SHIP TO FLEET</span>

@@ -81,9 +81,9 @@ export function useTelemetryBridge(options: UseTelemetryBridgeOptions = {}) {
   const lastSystemRef = useRef<SystemName | undefined>(undefined);
   const lastShipIdRef = useRef<string | undefined>(undefined);
   const lastShowLocKeyRef = useRef<string | undefined>(undefined);
+  const lastMessageAtRef = useRef<string | undefined>(undefined);
   const sessionUecStartRef = useRef<number | undefined>(undefined);
   const lastQtCaptureRef = useRef<{ dest: string; captured: boolean }>({ dest: '', captured: false });
-  const qtLegStartRef = useRef<{ dest: string; initialDistanceM: number }>({ dest: '', initialDistanceM: 0 });
   const optionsRef = useRef<UseTelemetryBridgeOptions>(options);
   optionsRef.current = options;
 
@@ -168,11 +168,16 @@ export function useTelemetryBridge(options: UseTelemetryBridgeOptions = {}) {
               reset: Boolean(maybeLog.reset),
               text: typeof maybeLog.text === 'string' ? maybeLog.text : '',
             });
-            setState((prev) => ({
-              ...prev,
-              status: 'connected',
-              lastMessageAt: new Date().toISOString(),
-            }));
+            lastMessageAtRef.current = new Date().toISOString();
+            setState((prev) =>
+              prev.status === 'connected'
+                ? prev
+                : {
+                    ...prev,
+                    status: 'connected',
+                    lastMessageAt: lastMessageAtRef.current,
+                  }
+            );
             return;
           }
         } catch {
@@ -209,35 +214,8 @@ export function useTelemetryBridge(options: UseTelemetryBridgeOptions = {}) {
           }
         }
 
-        // Track QT leg start distance so the live HUD can render an accurate 0–100% progress bar
-        const qt = snap.quantumTravel;
-        let nextQuantumTravel = qt;
-        const nowMs = Date.now();
-        if (qt && qt.state === 'TRAVELING') {
-          const destKey = (qt.destinationName || '').trim().toLowerCase();
-          if (qt.remainingDistanceM && qt.remainingDistanceM > 0) {
-            if (qtLegStartRef.current.dest !== destKey || qtLegStartRef.current.initialDistanceM <= 0) {
-              qtLegStartRef.current = { dest: destKey, initialDistanceM: qt.remainingDistanceM };
-            } else if (qt.remainingDistanceM > qtLegStartRef.current.initialDistanceM) {
-              qtLegStartRef.current.initialDistanceM = qt.remainingDistanceM;
-            }
-          }
-          nextQuantumTravel = {
-            ...qt,
-            updatedAtMs: nowMs,
-            initialDistanceM:
-              qtLegStartRef.current.dest === destKey && qtLegStartRef.current.initialDistanceM > 0
-                ? qtLegStartRef.current.initialDistanceM
-                : qt.remainingDistanceM,
-          };
-        } else if (qt) {
-          if (qt.state === 'IDLE' || qt.state === 'OFF') {
-            qtLegStartRef.current = { dest: '', initialDistanceM: 0 };
-          }
-          nextQuantumTravel = { ...qt, updatedAtMs: nowMs };
-        }
-
         // Capture real in-game QT leg distance once when TRAVELING begins
+        const qt = snap.quantumTravel;
         if (qt && qt.state === 'TRAVELING' && qt.destinationName && qt.remainingDistanceM && qt.remainingDistanceM > 0) {
           if (!lastQtCaptureRef.current.captured || lastQtCaptureRef.current.dest !== qt.destinationName) {
             lastQtCaptureRef.current = { dest: qt.destinationName, captured: true };
@@ -260,6 +238,7 @@ export function useTelemetryBridge(options: UseTelemetryBridgeOptions = {}) {
           uecDelta = snap.uecBalance - sessionUecStartRef.current;
         }
 
+        lastMessageAtRef.current = new Date().toISOString();
         setState((prev) => {
           let nextTracked = prev.trackedContract;
           if (snap.trackedContract === null) {
@@ -312,22 +291,64 @@ export function useTelemetryBridge(options: UseTelemetryBridgeOptions = {}) {
             nextTracked = isIdentical ? prevTC : merged;
           }
 
+          const nextSystem = mappedLoc.system ?? prev.currentSystem;
+          const nextLocation = mappedLoc.name ?? prev.currentLocation;
+          const nextShipId = matchedShipId ?? prev.activeShipId;
+          const nextShipName = snap.ship?.name ?? prev.activeShipName;
+          const nextUecBalance = snap.uecBalance ?? prev.uecBalance;
+          const nextSessionUecStart = sessionUecStartRef.current;
+          const nextSessionUecDelta = uecDelta ?? prev.sessionUecDelta;
+          const nextShowLocation = resolvedShowLoc ?? prev.showLocation;
+
+          let nextQt = prev.quantumTravel;
+          if (snap.quantumTravel !== undefined) {
+            const prevQt = prev.quantumTravel;
+            const incQt = snap.quantumTravel;
+            const qtSame =
+              prevQt === incQt ||
+              (Boolean(prevQt) &&
+                Boolean(incQt) &&
+                prevQt!.state === incQt!.state &&
+                prevQt!.destinationName === incQt!.destinationName &&
+                prevQt!.remainingDistanceM === incQt!.remainingDistanceM &&
+                prevQt!.etaSeconds === incQt!.etaSeconds);
+            nextQt = qtSame ? prevQt : incQt;
+          }
+
+          if (
+            prev.status === 'connected' &&
+            prev.errorMessage === undefined &&
+            prev.bridgeConnectedToGame === snap.bridgeConnectedToGame &&
+            prev.currentSystem === nextSystem &&
+            prev.currentLocation === nextLocation &&
+            prev.activeShipId === nextShipId &&
+            prev.activeShipName === nextShipName &&
+            prev.uecBalance === nextUecBalance &&
+            prev.sessionUecStart === nextSessionUecStart &&
+            prev.sessionUecDelta === nextSessionUecDelta &&
+            prev.quantumTravel === nextQt &&
+            prev.trackedContract === nextTracked &&
+            prev.showLocation === nextShowLocation
+          ) {
+            return prev;
+          }
+
           return {
             ...prev,
             status: 'connected',
             bridgeConnectedToGame: snap.bridgeConnectedToGame,
-            lastMessageAt: new Date().toISOString(),
+            lastMessageAt: lastMessageAtRef.current,
             errorMessage: undefined,
-            currentSystem: mappedLoc.system ?? prev.currentSystem,
-            currentLocation: mappedLoc.name ?? prev.currentLocation,
-            activeShipId: matchedShipId ?? prev.activeShipId,
-            activeShipName: snap.ship?.name ?? prev.activeShipName,
-            uecBalance: snap.uecBalance ?? prev.uecBalance,
-            sessionUecStart: sessionUecStartRef.current,
-            sessionUecDelta: uecDelta ?? prev.sessionUecDelta,
-            quantumTravel: nextQuantumTravel !== undefined ? nextQuantumTravel : prev.quantumTravel,
+            currentSystem: nextSystem,
+            currentLocation: nextLocation,
+            activeShipId: nextShipId,
+            activeShipName: nextShipName,
+            uecBalance: nextUecBalance,
+            sessionUecStart: nextSessionUecStart,
+            sessionUecDelta: nextSessionUecDelta,
+            quantumTravel: nextQt,
             trackedContract: nextTracked,
-            showLocation: resolvedShowLoc ?? prev.showLocation,
+            showLocation: nextShowLocation,
           };
         });
       };

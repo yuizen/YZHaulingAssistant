@@ -8,7 +8,6 @@ import {
 } from './utils/cargoMath';
 import { Sidebar, AppTab } from './components/Sidebar';
 import { HaulingView } from './components/HaulingView';
-import { QuantumTravelHud } from './components/QuantumTravelHud';
 import { getStoredNavTimerElapsedSec, getStoredNavTimerStartIso, resetStoredNavTimer } from './components/RouteMissionTimer';
 import { useGameLogSync } from './hooks/useGameLogSync';
 import { useTelemetryBridge } from './hooks/useTelemetryBridge';
@@ -97,13 +96,7 @@ export default function App() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [contractToEdit, setContractToEdit] = useState<HaulingContract | null>(null);
   const [activeGameLogDraft, setActiveGameLogDraft] = useState<GameLogDraft | null>(null);
-  const [isGameLogModalOpen, setIsGameLogModalOpen] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(GAMELOG_ONBOARDING_SEEN_KEY) !== '1';
-    } catch {
-      return false;
-    }
-  });
+  const [isGameLogModalOpen, setIsGameLogModalOpen] = useState<boolean>(false);
   const [isFeedbackOpen, setIsFeedbackOpen] = useState(false);
   const [lang, setLang] = useState('EN');
   const [communityCount, setCommunityCount] = useState(2);
@@ -621,7 +614,7 @@ export default function App() {
   );
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[#040812] text-slate-100 font-sans">
+    <div className="flex h-screen w-screen overflow-hidden bg-[#12161b] text-[#e4e7eb] font-sans">
       {/* Sidebar Navigation */}
       <Sidebar
         activeTab={activeTab}
@@ -633,9 +626,8 @@ export default function App() {
       />
 
       {/* Main Viewport Workspace */}
-      <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 bg-gradient-to-b from-[#090f1d] to-[#060913]">
+      <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 bg-[#12161b]">
         <div className="w-full max-w-[1480px] mx-auto pb-16">
-          <QuantumTravelHud quantumTravel={bridgeState.quantumTravel} />
           {activeTab === 'hauling' && (
             <HaulingView
               contracts={contracts}

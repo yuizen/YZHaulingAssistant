@@ -51,9 +51,9 @@ export const GameLogSyncModal: React.FC<GameLogSyncModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
-      <div className="relative w-full max-w-xl bg-[#0b1322] border border-[#1d2f4d] rounded-2xl shadow-2xl p-5 sm:p-6 text-slate-200 my-8 space-y-4">
+      <div className="relative w-full max-w-xl bg-[#191f26] border border-[#2c3540] rounded-2xl shadow-2xl p-5 sm:p-6 text-slate-200 my-8 space-y-4">
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 pb-3.5 border-b border-[#182740]">
+        <div className="flex items-start justify-between gap-3 pb-3.5 border-b border-[#2c3540]">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <Radio
@@ -76,7 +76,7 @@ export const GameLogSyncModal: React.FC<GameLogSyncModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#16253d] transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#212831] transition-colors cursor-pointer"
             title="Close"
           >
             <X className="w-4 h-4" />
@@ -84,7 +84,7 @@ export const GameLogSyncModal: React.FC<GameLogSyncModalProps> = ({
         </div>
 
         {/* Feature Overview */}
-        <div className="bg-[#070d18] border border-[#172742] rounded-xl p-4 space-y-2.5 text-xs font-mono">
+        <div className="bg-[#151a20] border border-[#2c3540] rounded-xl p-4 space-y-2.5 text-xs font-mono">
           <div className="text-[11px] uppercase tracking-wider text-teal-400 font-bold flex items-center gap-1.5">
             <Sparkles className="w-3.5 h-3.5" />
             <span>What Allowing Browser Game.log Read Unlocks</span>
@@ -111,7 +111,7 @@ export const GameLogSyncModal: React.FC<GameLogSyncModalProps> = ({
             </li>
           </ul>
 
-          <div className="pt-2 border-t border-[#142238] flex items-center gap-2 text-[11px] text-slate-400">
+          <div className="pt-2 border-t border-[#212831] flex items-center gap-2 text-[11px] text-slate-400">
             <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
             <span>
               <strong className="text-slate-200">100% Optional &amp; Local:</strong> Your log never leaves this browser. Clicking &quot;Not Now&quot; keeps all manual entry and OCR features working normally.
@@ -149,7 +149,7 @@ export const GameLogSyncModal: React.FC<GameLogSyncModalProps> = ({
 
         {/* Active Telemetry Card when Connected */}
         {isConnected && (
-          <div className="bg-[#08101d] border border-emerald-500/30 rounded-xl p-3.5 space-y-2.5 font-mono text-xs">
+          <div className="bg-[#191f26] border border-emerald-500/30 rounded-xl p-3.5 space-y-2.5 font-mono text-xs">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-emerald-300 font-bold text-[11px] uppercase tracking-wider">
                 <Activity className="w-3.5 h-3.5" />
@@ -158,28 +158,28 @@ export const GameLogSyncModal: React.FC<GameLogSyncModalProps> = ({
                 </span>
               </div>
               {telemetry.buildVersion && (
-                <span className="text-[10px] px-2 py-0.5 rounded bg-[#0c182c] border border-[#1e3352] text-slate-300">
+                <span className="text-[10px] px-2 py-0.5 rounded bg-[#191f26] border border-[#2c3540] text-slate-300">
                   {telemetry.buildVersion}
                 </span>
               )}
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
-              <div className="bg-[#050a14] border border-[#142238] rounded-lg px-2.5 py-1.5">
+              <div className="bg-[#151a20] border border-[#212831] rounded-lg px-2.5 py-1.5">
                 <span className="text-[9px] text-slate-500 uppercase block">Pilot</span>
                 <span className="text-slate-100 truncate block">{telemetry.playerName || '—'}</span>
               </div>
-              <div className="bg-[#050a14] border border-[#142238] rounded-lg px-2.5 py-1.5">
+              <div className="bg-[#151a20] border border-[#212831] rounded-lg px-2.5 py-1.5">
                 <span className="text-[9px] text-slate-500 uppercase block">Shard</span>
                 <span className="text-teal-300 truncate block" title={telemetry.shardId}>
                   {telemetry.shardId || '—'}
                 </span>
               </div>
-              <div className="bg-[#050a14] border border-[#142238] rounded-lg px-2.5 py-1.5">
+              <div className="bg-[#151a20] border border-[#212831] rounded-lg px-2.5 py-1.5">
                 <span className="text-[9px] text-slate-500 uppercase block">System</span>
                 <span className="text-amber-300 truncate block">{telemetry.currentSystem || '—'}</span>
               </div>
-              <div className="bg-[#050a14] border border-[#142238] rounded-lg px-2.5 py-1.5">
+              <div className="bg-[#151a20] border border-[#212831] rounded-lg px-2.5 py-1.5">
                 <span className="text-[9px] text-slate-500 uppercase block">Location</span>
                 <span className="text-slate-100 truncate block" title={telemetry.currentLocation}>
                   {telemetry.currentLocation || '—'}
@@ -197,7 +197,7 @@ export const GameLogSyncModal: React.FC<GameLogSyncModalProps> = ({
 
         {/* Detected Contracts inside Attached Log */}
         {isConnected && availableDrafts.length > 0 && (
-          <div className="bg-[#080f1c] border border-[#182944] rounded-xl p-3.5 space-y-2">
+          <div className="bg-[#191f26] border border-[#2c3540] rounded-xl p-3.5 space-y-2">
             <div className="text-[11px] font-mono uppercase tracking-wider text-slate-300 font-bold flex items-center justify-between">
               <span className="flex items-center gap-1.5">
                 <FileText className="w-3.5 h-3.5 text-teal-400" />
@@ -209,7 +209,7 @@ export const GameLogSyncModal: React.FC<GameLogSyncModalProps> = ({
               {availableDrafts.map((draft) => (
                 <div
                   key={draft.missionId}
-                  className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[#050a14] border border-[#16253c] text-xs font-mono"
+                  className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[#151a20] border border-[#212831] text-xs font-mono"
                 >
                   <div className="min-w-0">
                     <div className="text-white font-semibold truncate">{draft.name}</div>
@@ -230,7 +230,7 @@ export const GameLogSyncModal: React.FC<GameLogSyncModalProps> = ({
                       onSelectDraftToAdd(draft);
                       onClose();
                     }}
-                    className="px-2.5 py-1.5 rounded-lg bg-teal-400 hover:bg-teal-300 text-[#05171a] font-bold text-[11px] flex items-center gap-1 shrink-0 cursor-pointer transition-colors"
+                    className="px-2.5 py-1.5 rounded-lg bg-teal-400 hover:bg-teal-300 text-[#12161b] font-bold text-[11px] flex items-center gap-1 shrink-0 cursor-pointer transition-colors"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>Add</span>
@@ -242,7 +242,7 @@ export const GameLogSyncModal: React.FC<GameLogSyncModalProps> = ({
         )}
 
         {/* Action Buttons */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#182740]">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#2c3540]">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -259,8 +259,8 @@ export const GameLogSyncModal: React.FC<GameLogSyncModalProps> = ({
               }
               className={`px-3.5 py-2 rounded-xl font-mono font-bold text-xs flex items-center gap-1.5 transition-colors ${
                 isLiveApiSupported
-                  ? 'bg-teal-400 hover:bg-teal-300 text-[#05171a] cursor-pointer'
-                  : 'bg-[#0a1322] border border-[#1d2e4a] text-slate-500 cursor-not-allowed opacity-75'
+                  ? 'bg-teal-400 hover:bg-teal-300 text-[#12161b] cursor-pointer'
+                  : 'bg-[#191f26] border border-[#2c3540] text-slate-500 cursor-not-allowed opacity-75'
               }`}
             >
               <FolderOpen className="w-4 h-4" />
@@ -283,7 +283,7 @@ export const GameLogSyncModal: React.FC<GameLogSyncModalProps> = ({
             <button
               type="button"
               onClick={() => snapshotInputRef.current?.click()}
-              className="px-3.5 py-2 rounded-xl bg-[#0e1a2e] hover:bg-[#162744] border border-[#23385b] text-slate-200 font-mono font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="px-3.5 py-2 rounded-xl bg-[#212831] hover:bg-[#2c3540] border border-[#3b4654] text-slate-200 font-mono font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
               title="One-time read of Game.log (works in all browsers)"
             >
               <Upload className="w-3.5 h-3.5 text-teal-400" />
@@ -304,7 +304,7 @@ export const GameLogSyncModal: React.FC<GameLogSyncModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="px-3.5 py-2 rounded-xl bg-[#09101d] hover:bg-[#121e33] border border-[#1c2c46] text-slate-400 hover:text-white font-mono text-xs transition-colors cursor-pointer"
+            className="px-3.5 py-2 rounded-xl bg-[#191f26] hover:bg-[#212831] border border-[#2c3540] text-slate-400 hover:text-white font-mono text-xs transition-colors cursor-pointer"
           >
             {isConnected ? 'Done' : 'Not Now'}
           </button>

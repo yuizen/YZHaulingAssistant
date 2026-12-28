@@ -13,7 +13,6 @@ import { STARMAP_SYSTEMS } from '../data/starmapData';
 import { getCargoElevatorType, getCargoElevatorLabel, getCargoElevatorTooltip, findLocationEntry } from '../data/commoditiesData';
 import { getDistanceGmFromCoordToNode } from '../utils/showLocationParser';
 import { makeLegCacheKey } from '../utils/telemetryMapper';
-import { formatQtCountdown, formatQtDistance } from '../utils/qtTelemetry';
 import {
   SHIPS_PRESETS,
   getShipBays,
@@ -51,6 +50,8 @@ import {
   ExternalLink,
   Rocket,
   Search,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 
 interface NavMapProps {
@@ -148,6 +149,8 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
   const [crateScope, setCrateScope] = useState<'accepted' | 'ship'>('accepted');
   const [isShipPickerOpen, setIsShipPickerOpen] = useState(false);
   const [shipSearch, setShipSearch] = useState('');
+  const [showGridFit, setShowGridFit] = useState(false);
+  const [showStarmap, setShowStarmap] = useState(false);
 
   const [timerResetTrigger, setTimerResetTrigger] = useState(0);
 
@@ -1090,7 +1093,7 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
 
     el.addEventListener('wheel', handleNativeWheel, { passive: false });
     return () => el.removeEventListener('wheel', handleNativeWheel);
-  }, []);
+  }, [showStarmap]);
 
   const handleDoubleClick = () => {
     setZoom((prev) => (prev < 1.6 ? prev + 0.4 : 1));
@@ -1108,46 +1111,56 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="font-scifi text-2xl font-bold tracking-wider text-slate-100 uppercase flex items-center gap-2">
-            <span>NAV MAP &amp; ROUTE OPTIMIZER</span>
-            <span className="text-xs font-mono px-2 py-0.5 rounded-full bg-teal-500/20 text-teal-300 border border-teal-500/40 font-normal">
-              {routeOptMode === 'shortest'
-                ? 'SHORTEST DISTANCE'
-                : routeOptMode === 'internal_first'
-                ? 'INTERNAL → EXTERNAL'
-                : 'DENSITY FIRST'}
-            </span>
+          <h1 className="font-scifi text-2xl font-bold tracking-wider text-slate-100 uppercase">
+            NAV MAP &amp; ROUTE
           </h1>
-          <p className="text-xs tracking-widest text-slate-400 font-mono mt-0.5">
-            STAR CITIZEN · VERSEGUIDE ORBITAL RADII &amp; QUANTUM TRAVEL TELEMETRY
+          <p className="text-xs tracking-wide text-slate-400 font-mono mt-0.5">
+            {routeOptMode === 'shortest'
+              ? 'Shortest Quantum jump distance between stops'
+              : routeOptMode === 'internal_first'
+              ? 'Indoor hangar elevators first, outdoor pads last'
+              : 'Multi-contract pickup hubs grouped first to save trips'}
             {liveQuantumTravel?.state === 'TRAVELING' && liveQuantumTravel.destinationName && (
-              <span className="ml-2 text-amber-300 font-bold tabular-nums">
+              <span className="ml-2 text-amber-300 font-bold">
                 · QT → {liveQuantumTravel.destinationName}
-                {typeof liveQuantumTravel.remainingDistanceM === 'number'
-                  ? ` (${formatQtDistance(liveQuantumTravel.remainingDistanceM)})`
+                {liveQuantumTravel.remainingDistanceM
+                  ? ` (${(liveQuantumTravel.remainingDistanceM / 1e9).toFixed(1)} GM)`
                   : ''}
-                {typeof liveQuantumTravel.etaSeconds === 'number'
-                  ? ` · ${formatQtCountdown(liveQuantumTravel.etaSeconds)}`
+                {liveQuantumTravel.etaSeconds
+                  ? ` · ${Math.round(liveQuantumTravel.etaSeconds)}s`
                   : ''}
               </span>
             )}
           </p>
         </div>
 
-        {/* Route mode selector & Current Location button */}
+        {/* Route mode selector & single Start Location button */}
         <div className="flex flex-wrap items-center gap-2">
           {onChangeRouteOptMode && (
-            <div className="flex items-center p-0.5 rounded-xl bg-[#0a1426] border border-[#1d3150] font-mono text-[10px]">
+            <div className="flex items-center p-0.5 rounded-xl bg-[#191f26] border border-[#2c3540] font-mono text-[10px]">
               {(
                 [
-                  { id: 'density', label: 'Density' },
-                  { id: 'shortest', label: 'Shortest Gm' },
-                  { id: 'internal_first', label: 'Internal → External' },
-                ] as Array<{ id: RouteOptimizationMode; label: string }>
+                  {
+                    id: 'density',
+                    label: 'Grouped Hubs',
+                    title: 'Visit stations with multiple contract pickups first',
+                  },
+                  {
+                    id: 'shortest',
+                    label: 'Shortest',
+                    title: 'Minimize total Quantum travel distance (Gm)',
+                  },
+                  {
+                    id: 'internal_first',
+                    label: 'Indoor → Outdoor',
+                    title: 'Handle internal hangar elevators before external loading pads',
+                  },
+                ] as Array<{ id: RouteOptimizationMode; label: string; title: string }>
               ).map((m) => (
                 <button
                   key={m.id}
                   type="button"
+                  title={m.title}
                   onClick={() => onChangeRouteOptMode(m.id)}
                   className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
                     routeOptMode === m.id
@@ -1164,30 +1177,835 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
           <button
             type="button"
             onClick={onOpenSelectLocation}
-            className="px-3.5 py-1.5 rounded-xl bg-[#111e33] hover:bg-[#182b4a] border border-teal-500/40 hover:border-teal-400 text-teal-300 text-xs font-mono font-bold flex items-center gap-2 transition-all cursor-pointer shadow-sm"
+            title="Set your current station or paste /showlocation coordinates"
+            className="px-3.5 py-1.5 rounded-xl bg-[#212831] hover:bg-[#2c3540] border border-teal-500/40 hover:border-teal-400 text-teal-300 text-xs font-mono font-bold flex items-center gap-2 transition-all cursor-pointer shadow-sm"
           >
             <Navigation className="w-3.5 h-3.5 text-teal-400" />
             <span>
-              Ship Location:{' '}
+              Start:{' '}
               <strong className="text-white underline">
                 {currentShipLocation || 'Set Location'}
               </strong>
               {showLocationCoord ? ' · 3D' : ''}
             </span>
           </button>
-
-          <button
-            type="button"
-            onClick={onOpenSelectLocation}
-            className="px-3 py-1.5 rounded-xl bg-purple-500/20 hover:bg-purple-500/30 border border-purple-500/50 text-purple-200 text-xs font-mono font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <Compass className="w-3.5 h-3.5 text-purple-400" />
-            <span>/showlocation</span>
-          </button>
         </div>
       </div>
 
-      {/* 1. Full-Width Interactive Starmap Viewport */}
+      {/* 2. Collapsible SCU Crate Breakdown & Grid-Fit Telemetry */}
+      <div className="w-full bg-[#191f26] border border-[#2c3540] rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-xl">
+        <div
+          className={`flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
+            showGridFit ? 'pb-3 border-b border-[#2c3540]' : ''
+          }`}
+        >
+          <div className="space-y-1">
+            <button
+              type="button"
+              onClick={() => setShowGridFit((prev) => !prev)}
+              aria-expanded={showGridFit}
+              className="text-left flex items-center gap-2 cursor-pointer group"
+            >
+              {showGridFit ? (
+                <ChevronUp className="w-4 h-4 text-teal-400 shrink-0" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-teal-400 shrink-0" />
+              )}
+              <div className="text-xs font-mono font-bold text-teal-400 uppercase tracking-wider flex items-center gap-2 flex-wrap group-hover:text-teal-300">
+                <Layers className="w-4 h-4 text-teal-400 shrink-0" />
+                <span>Crate Breakdown &amp; Grid Fit</span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-300 border border-teal-500/30 tabular-nums">
+                  {cargoFitTelemetry.totalCratesCount} crates · {cargoFitTelemetry.totalScopedSCU} SCU
+                </span>
+                {cargoFitTelemetry.hasFitWarning ? (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-red-500/20 text-red-300 border border-red-500/50 normal-case">
+                    Over grid limit
+                  </span>
+                ) : (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-950/60 text-emerald-300 border border-emerald-700/40 normal-case">
+                    Fit OK
+                  </span>
+                )}
+              </div>
+            </button>
+            <div className="pl-6 text-[11px] font-mono text-slate-400 flex items-center gap-1.5 flex-wrap">
+              <span>
+                {crateScope === 'accepted'
+                  ? `Pending pickup (${cargoFitTelemetry.scopedContractCount} contract${cargoFitTelemetry.scopedContractCount === 1 ? '' : 's'})`
+                  : `Loaded in hold (${cargoFitTelemetry.scopedContractCount} contract${cargoFitTelemetry.scopedContractCount === 1 ? '' : 's'})`}{' '}
+                for <strong className="text-slate-200">{activeShip.name}</strong>
+                {activeShip.isConcept && (
+                  <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 ml-1">
+                    CONCEPT
+                  </span>
+                )}{' '}
+                ({cargoFitTelemetry.haulableSCU} SCU standard grid
+                {cargoFitTelemetry.manualOnlySCU > 0 ? ` · ${cargoFitTelemetry.manualOnlySCU} Manual-only` : ''}
+                {cargoFitTelemetry.vaultSCU > 0 ? ` · ${cargoFitTelemetry.vaultSCU} Secure Vault excluded` : ''}) ·
+              </span>
+              <a
+                href="https://sc-cargo.space/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-teal-300 hover:text-teal-200 underline inline-flex items-center gap-1 font-bold"
+              >
+                <span>sc-cargo.space</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+          </div>
+
+          {/* Active Ship Selector + Contract Scope Switcher */}
+          <div className="flex items-center gap-2 flex-wrap">
+            {onSelectShipId && (
+              <div className="relative" data-nav-ship-dropdown="true">
+                <button
+                  type="button"
+                  onClick={() => setIsShipPickerOpen((v) => !v)}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#151a20] hover:bg-[#191f26] border border-[#2c3540] hover:border-teal-400 text-xs font-mono text-slate-200 flex items-center gap-2 cursor-pointer transition-colors"
+                  title="Change active ship to check sc-cargo.space cargo grid limits"
+                >
+                  <Rocket className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+                  <span className="font-bold text-white truncate max-w-[170px]">{activeShip.name}</span>
+                  {activeShip.isConcept && (
+                    <span className="text-[9px] font-bold uppercase tracking-wider px-1 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 shrink-0">
+                      CONCEPT
+                    </span>
+                  )}
+                  <span className="text-teal-300 font-bold text-[11px]">
+                    ({cargoFitTelemetry.haulableSCU} SCU)
+                  </span>
+                </button>
+
+                {isShipPickerOpen && (
+                  <div className="absolute right-0 top-full mt-1 w-72 max-h-64 overflow-y-auto bg-[#151a20] border border-teal-500/40 rounded-xl shadow-2xl z-50 divide-y divide-[#212831]">
+                    <div className="p-2 sticky top-0 bg-[#151a20] border-b border-[#212831] z-10">
+                      <div className="relative">
+                        <input
+                          type="text"
+                          autoFocus
+                          value={shipSearch}
+                          onChange={(e) => setShipSearch(e.target.value)}
+                          placeholder="Switch ship (Ironclad, C2, Raft)..."
+                          className="w-full bg-[#191f26] border border-[#2c3540] focus:border-teal-400 rounded-lg pl-7 pr-2.5 py-1 text-xs text-white font-mono focus:outline-none"
+                        />
+                        <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2 top-1.5 pointer-events-none" />
+                      </div>
+                    </div>
+                    <div className="divide-y divide-[#212831]">
+                      {filteredFleet.map((ship) => {
+                        const sHaul = getShipHaulingCapacity(ship, false);
+                        return (
+                          <button
+                            key={ship.id}
+                            type="button"
+                            onClick={() => {
+                              onSelectShipId(ship.id);
+                              setIsShipPickerOpen(false);
+                              setShipSearch('');
+                            }}
+                            className={`w-full text-left px-3 py-2 text-xs font-mono flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                              ship.id === activeShip.id
+                                ? 'bg-teal-500/20 text-teal-300 font-bold'
+                                : 'text-slate-200 hover:bg-[#212831]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="truncate font-bold text-white">{ship.name}</span>
+                              {ship.isConcept && (
+                                <span className="text-[9px] font-bold uppercase tracking-wider px-1 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 shrink-0">
+                                  CONCEPT
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-teal-400 font-bold shrink-0 text-[11px]">{sHaul} SCU</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="bg-[#151a20] p-1 rounded-lg border border-[#2c3540] flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setCrateScope('accepted')}
+                className={`px-2.5 py-1 rounded text-[11px] font-mono font-bold transition-all cursor-pointer ${
+                  crateScope === 'accepted'
+                    ? 'bg-teal-500/20 text-teal-300 border border-teal-500/40'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                TO BE COLLECTED ({cargoFitTelemetry.totalToCollectSCU} SCU)
+              </button>
+              <button
+                type="button"
+                onClick={() => setCrateScope('ship')}
+                className={`px-2.5 py-1 rounded text-[11px] font-mono font-bold transition-all cursor-pointer ${
+                  crateScope === 'ship'
+                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                ON SHIP ({cargoFitTelemetry.totalOnShipSCU} SCU)
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* 7-Tile Crate Breakdown Grid (rendered only when expanded) */}
+        {showGridFit && (
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+          {SCU_SIZES.map((boxSize) => {
+            const count = cargoFitTelemetry.crateBreakdown[boxSize] || 0;
+            const totalVol = count * boxSize;
+            const maxOnShip = cargoFitTelemetry.shipMaxSizeCounts[boxSize] || 0;
+            const offGridCount = cargoFitTelemetry.offGridBySize[boxSize]?.count || 0;
+            const overGridLimit = count > maxOnShip || offGridCount > 0;
+
+            return (
+              <div
+                key={boxSize}
+                className={`rounded-lg p-2.5 border font-mono transition-all text-center ${
+                  overGridLimit
+                    ? 'bg-red-950/40 border-red-500/60 text-red-200'
+                    : count > 0
+                    ? 'bg-[#191f26] border-teal-500/40 text-teal-200'
+                    : maxOnShip === 0
+                    ? 'bg-[#151a20] border-[#212831] text-slate-600 opacity-55'
+                    : 'bg-[#151a20] border-[#212831] text-slate-500 opacity-75'
+                }`}
+              >
+                <div className="text-[10px] uppercase font-bold tracking-wider">
+                  {boxSize} SCU CRATE
+                </div>
+                <div className="text-xl font-bold font-mono text-white tabular-nums my-0.5">
+                  ×{count}
+                </div>
+                <div
+                  className={`text-[10px] ${
+                    overGridLimit ? 'text-red-300 font-bold' : 'text-teal-400/80'
+                  }`}
+                >
+                  {totalVol} SCU · Max {maxOnShip}
+                </div>
+                {offGridCount > 0 && (
+                  <div className="mt-1 text-[10px] font-bold text-red-300 bg-red-500/20 border border-red-500/40 rounded px-1.5 py-0.5 tabular-nums">
+                    {offGridCount} off-grid
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        )}
+
+        {/* Off-Grid Warning Banner per sc-cargo.space grid geometry */}
+        {cargoFitTelemetry.hasFitWarning && (
+          <div className="p-3.5 rounded-xl bg-red-950/35 border border-red-500/50 space-y-2.5 text-xs font-mono">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-start sm:items-center gap-2 text-red-300 font-bold">
+                <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5 sm:mt-0" />
+                <span>
+                  GRID FIT WARNING · NOT ALL CRATE SIZES FIT {activeShip.name.toUpperCase()}&apos;S CARGO GRID (SOURCE:{' '}
+                  <a
+                    href="https://sc-cargo.space/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline hover:text-white"
+                  >
+                    sc-cargo.space
+                  </a>
+                  )
+                </span>
+              </div>
+
+              {cargoFitTelemetry.unassignedCount > 0 && (
+                <span className="px-2.5 py-0.5 rounded bg-red-500/20 border border-red-500/50 text-red-200 font-bold text-[11px] tabular-nums self-start sm:self-auto shrink-0">
+                  {cargoFitTelemetry.unassignedCount} CRATE
+                  {cargoFitTelemetry.unassignedCount === 1 ? '' : 'S'} ({cargoFitTelemetry.totalOffGridSCU} SCU) OFF-GRID
+                </span>
+              )}
+            </div>
+
+            {cargoFitTelemetry.offGridEntries.length > 0 ? (
+              <div className="space-y-1.5">
+                <div className="text-[11px] text-red-200/90">
+                  Containers going off-grid after 3D grid packing ({activeShip.gridConfig}):
+                </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  {cargoFitTelemetry.offGridEntries.map(({ size, count, scu, reasons }) => (
+                    <div
+                      key={size}
+                      title={reasons.join(' | ')}
+                      className="px-2.5 py-1 rounded-lg bg-[#2a1a16] border border-red-500/50 text-red-200 flex items-center gap-2 text-[11px] tabular-nums"
+                    >
+                      <span className="font-black text-red-300">
+                        {count} pcs × {size} SCU
+                      </span>
+                      <span className="text-red-400/90">({scu} SCU off-grid)</span>
+                      {reasons[0] && (
+                        <span className="text-[10px] text-amber-300/90 border-l border-red-500/30 pl-2">
+                          {reasons[0]}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="text-[11px] text-amber-300">
+                Total volume ({cargoFitTelemetry.totalScopedSCU} SCU) exceeds {activeShip.name} haulable limit ({cargoFitTelemetry.haulableSCU} SCU) by{' '}
+                <strong>{cargoFitTelemetry.totalScopedSCU - cargoFitTelemetry.haulableSCU} SCU</strong>.
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* 3. Expansive Relocated Waypoint Manifest & Route Dispatch Deck (Full Width Below Starmap) */}
+      <div className="w-full bg-[#191f26] border border-[#2c3540] rounded-2xl p-5 space-y-4 shadow-xl">
+        {/* Manifest Header Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#2c3540]">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 rounded-xl bg-teal-500/10 border border-teal-500/30 text-teal-400">
+              <Compass className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="font-scifi text-base font-bold tracking-wider text-white uppercase">
+                  ROUTE WAYPOINTS · {selectedSystem.toUpperCase()}
+                </h3>
+                <span className="text-[11px] font-mono text-teal-300 bg-teal-500/15 px-2.5 py-0.5 rounded-full border border-teal-500/40 font-bold">
+                  {optimizedWaypoints.length} STOPS
+                </span>
+                {isAllRouteCompleted ? (
+                  <span className="text-[11px] font-mono text-emerald-300 bg-emerald-500/20 px-2.5 py-0.5 rounded-full border border-emerald-500/50 font-bold flex items-center gap-1">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                    ALL DELIVERED (100%)
+                  </span>
+                ) : (
+                  <span className="text-[11px] font-mono text-amber-300 bg-amber-500/15 px-2.5 py-0.5 rounded-full border border-amber-500/40 font-bold">
+                    {optimizedWaypoints.filter((w) => w.completed).length} / {optimizedWaypoints.length} DONE
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
+                {(['Stanton', 'Pyro', 'Nyx'] as SystemName[]).map((sys) => {
+                  const isActive = selectedSystem === sys;
+                  return (
+                    <button
+                      key={sys}
+                      type="button"
+                      onClick={() => setSelectedSystem(sys)}
+                      className={`px-2.5 py-0.5 rounded-md font-mono text-[10px] font-bold uppercase tracking-wider border transition-colors cursor-pointer ${
+                        isActive
+                          ? 'bg-teal-500/20 text-teal-300 border-teal-500/50'
+                          : 'bg-[#151a20] text-slate-400 hover:text-white border-[#2c3540]'
+                      }`}
+                    >
+                      {sys}
+                    </button>
+                  );
+                })}
+                <span className="text-[11px] font-mono text-slate-400 ml-1">
+                  {nextTargetWaypoint
+                    ? `Next: ${nextTargetWaypoint.location}`
+                    : 'Check off each stop as you deliver cargo'}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <div className="p-2 px-3 rounded-xl bg-[#191f26] border border-[#2c3540] flex items-center gap-2 text-xs font-mono">
+              <Navigation className="w-4 h-4 text-teal-400 shrink-0" />
+              <span className="text-slate-500 text-[10px] uppercase font-bold">Base:</span>
+              <span className="text-white font-bold">{currentShipLocation || 'Set Location'}</span>
+              <button
+                type="button"
+                onClick={onOpenSelectLocation}
+                className="text-[11px] text-teal-300 hover:text-white underline cursor-pointer ml-1"
+              >
+                Change
+              </button>
+            </div>
+
+            <div className="p-2 px-3.5 rounded-xl bg-[#191f26] border border-amber-500/30 text-amber-300 font-mono text-xs font-bold">
+              Total Route: {totalRouteGm} GM
+            </div>
+          </div>
+        </div>
+
+        {/* All Route Legs Completed Celebration & Finalizer Card */}
+        {isAllRouteCompleted && (
+          <div className="p-4 sm:p-5 rounded-2xl bg-[#15251f] border border-[#3ba878]/45 flex flex-col md:flex-row md:items-center justify-between gap-4 animate-fadeIn">
+            <div className="flex items-center gap-3.5">
+              <div className="p-3 rounded-xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 shrink-0">
+                <CheckCircle2 className="w-6 h-6 stroke-[2.5]" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h4 className="font-scifi text-base font-bold text-white tracking-wide">
+                    ALL LEGS DELIVERED · CONTRACT READY TO COMPLETE
+                  </h4>
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/30 text-emerald-300 font-bold border border-emerald-500/50">
+                    100% COMPLETED
+                  </span>
+                </div>
+                <p className="text-xs font-mono text-emerald-200/80 mt-1 leading-relaxed">
+                  All pickup and delivery locations are fulfilled! Click below to complete your contract, archive to history, and unload your ship so it doesn&apos;t populate when you add your next haul.
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleFinalizeMission}
+              className="px-6 py-3 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-mono text-xs font-black tracking-wider uppercase transition-all flex items-center justify-center gap-2 cursor-pointer shrink-0"
+            >
+              <Check className="w-4 h-4 stroke-[3]" />
+              <span>CONTRACT COMPLETE · CLEAR SHIP</span>
+            </button>
+          </div>
+        )}
+
+        {/* Empty state or Responsive 4-column / 3-column / 2-column grid of spacious waypoint cards */}
+        {optimizedWaypoints.length === 0 ? (
+          <div className="p-10 text-center text-xs font-mono text-slate-500 space-y-2 bg-[#191f26] rounded-xl border border-[#212831]">
+            <Compass className="w-8 h-8 text-slate-600 mx-auto" />
+            <p className="text-slate-400 font-bold">No active hauling contracts assigned to ship in {selectedSystem}.</p>
+            <p className="text-[11px] text-slate-500">
+              Go to Hauling or Truck View and click &quot;+ ADD TO SHIP&quot; to populate your Quantum flight route.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
+            {optimizedWaypoints.map((wp) => {
+              const isLoad = wp.type === 'load';
+              const isDone = wp.completed;
+              const isNext = wp.isNextTarget;
+              const isCombined = Boolean(wp.combinedCount && wp.combinedCount > 1);
+
+              return (
+                <div
+                  key={`${wp.orderIndex}-${wp.location}`}
+                  className={`p-4 rounded-xl border text-xs font-mono transition-all flex flex-col justify-between space-y-3 ${
+                    isNext
+                      ? 'bg-[#191f26] border-teal-400/80 ring-1 ring-teal-400/50'
+                      : isDone
+                      ? 'bg-[#191f26] border-[#2c3540] opacity-75'
+                      : 'bg-[#191f26] border-[#2c3540] hover:border-slate-500/60'
+                  }`}
+                >
+                  {/* Card Header */}
+                  <div className="space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
+                            isDone
+                              ? 'bg-teal-500/20 text-teal-300 border border-teal-500/50'
+                              : isNext
+                              ? 'bg-teal-400 text-[#12161b] font-black'
+                              : 'bg-[#212831] text-slate-300 border border-slate-700'
+                          }`}
+                        >
+                          {isDone ? '✓' : wp.orderIndex}
+                        </span>
+
+                        <div className="min-w-0">
+                          <h4 className="font-bold text-white text-sm tracking-wide break-words">
+                            {wp.location}
+                          </h4>
+                          <div className="flex items-center gap-1.5 flex-wrap mt-1">
+                            {(() => {
+                              const wpElType = getCargoElevatorType(wp.location);
+                              return (
+                                <span
+                                  title={getCargoElevatorTooltip(wpElType)}
+                                  className={`text-[9px] px-2 py-0.5 rounded font-mono font-bold uppercase tracking-wider whitespace-nowrap ${
+                                    wpElType === 'external'
+                                      ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-800/60'
+                                      : 'bg-amber-950/80 text-amber-300 border border-amber-800/60'
+                                  }`}
+                                >
+                                  {getCargoElevatorLabel(wpElType, 'compact')}
+                                </span>
+                              );
+                            })()}
+                            {isCombined && (
+                              <span className="text-[9px] px-2 py-0.5 rounded font-mono font-bold bg-indigo-950/90 text-indigo-300 border border-indigo-700/80 flex items-center gap-1">
+                                <Layers className="w-3 h-3 text-indigo-400" />
+                                <span>{wp.combinedCount}× COMBINED {isLoad ? 'PICKUP' : 'DELIVERY'}</span>
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Leg Distance */}
+                      <div className="text-right shrink-0">
+                        <span className="text-amber-400 font-bold text-xs bg-amber-500/10 px-2 py-1 rounded border border-amber-500/20">
+                          {wp.distFromPrevGm > 0 ? `+${wp.distFromPrevGm} GM` : '0 GM'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Cargo Summary Line */}
+                    <div className="p-2.5 rounded-lg bg-[#151a20] border border-[#212831] flex items-center justify-between text-xs">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`font-black uppercase tracking-wider text-[11px] px-2 py-0.5 rounded ${
+                            isLoad
+                              ? 'bg-teal-500/20 text-teal-300 border border-teal-500/30'
+                              : 'bg-purple-500/20 text-purple-300 border border-purple-500/30'
+                          }`}
+                        >
+                          {isLoad ? 'COLLECT' : 'DELIVER'}
+                        </span>
+                        <span className="text-slate-200 font-semibold">{wp.commodity}</span>
+                      </div>
+                      <span className="font-bold text-teal-300">{wp.scu} SCU</span>
+                    </div>
+
+                    {/* Station Container Size Breakdown (Aggregated Across All Contracts Here) */}
+                    {(() => {
+                      const sizeEntries = getSortedSizeCountEntries(wp.containerCounts || {});
+                      if (sizeEntries.length === 0) return null;
+                      return (
+                        <div className="p-2.5 rounded-lg bg-[#151a20] border border-[#2c3540] space-y-1.5">
+                          <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-slate-400 font-bold">
+                            <span className="flex items-center gap-1">
+                              <Box className="w-3 h-3 text-teal-400" />
+                              <span>Station Containers ({isLoad ? 'Load' : 'Unload'})</span>
+                            </span>
+                            <span className="text-slate-500">
+                              {sizeEntries.reduce((sum, e) => sum + e.count, 0)} pcs total
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {sizeEntries.map(({ size, count }) => (
+                              <span
+                                key={size}
+                                className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded tabular-nums border ${
+                                  isLoad
+                                    ? 'bg-teal-950/70 text-teal-200 border-teal-600/40'
+                                    : 'bg-purple-950/70 text-purple-200 border-purple-600/40'
+                                }`}
+                              >
+                                {count} pcs size {size} SCU
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {/* Partial Delivery Header Summary Bar (when multi-pickup delivery has partial progress) */}
+                    {!isLoad && (wp.deliveredScu || 0) > 0 && !isDone && (
+                      <div className="px-2.5 py-1.5 rounded-lg bg-amber-950/35 border border-amber-500/40 flex items-center justify-between gap-2 text-[10px] font-mono">
+                        <span className="text-amber-300 font-bold uppercase tracking-wider">
+                          Partial Delivery: {wp.deliveredScu}/{wp.scu} SCU
+                        </span>
+                        {(wp.toCollectScu || 0) > 0 && (
+                          <span className="text-amber-200/90 font-semibold">
+                            {wp.toCollectScu} SCU to collect
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Merged Manifest (when multiple contracts share location or multi-pickup delivery tracking is active) */}
+                    {wp.subStops && (wp.subStops.length > 1 || (!isLoad && wp.hasMultiPickupSingleDelivery)) && (
+                      <div className="pt-2 pb-1 border-t border-[#2c3540]/60 space-y-1.5">
+                        <div className="text-[10px] uppercase tracking-wider text-slate-400 font-bold flex items-center justify-between">
+                          <span>
+                            {wp.subStops.length > 1
+                              ? `Merged Manifest (${wp.subStops.length} Contracts):`
+                              : 'Delivery Manifest (Multi-Pickup):'}
+                          </span>
+                          <span className="text-teal-400 font-bold">
+                            {!isLoad && (wp.deliveredScu || 0) > 0
+                              ? `${wp.deliveredScu}/${wp.scu} SCU Delivered`
+                              : `${wp.scu} Total SCU`}
+                          </span>
+                        </div>
+                        <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
+                          {wp.subStops.map((sub, i) => {
+                            const subSizes = getSortedSizeCountEntries(sub.containerCounts || {});
+                            const subDelivered = sub.deliveredScu || 0;
+                            const subPending = Math.max(0, sub.scu - subDelivered);
+                            const subToCollect = sub.toCollectScu || 0;
+                            const subReady = sub.readyToDeliverScu || 0;
+                            const subState = sub.deliveryState || (sub.completed ? 'full' : subDelivered > 0 ? 'partial' : 'none');
+                            const subDeliveredSizes = getSortedSizeCountEntries(sub.deliveredSizeCounts || {});
+                            const subPendingSizes = getSortedSizeCountEntries(sub.pendingSizeCounts || {});
+
+                            return (
+                              <div
+                                key={i}
+                                className={`text-[11px] font-mono px-2.5 py-2 rounded border space-y-1.5 ${
+                                  subState === 'full'
+                                    ? 'bg-emerald-950/20 border-emerald-700/50 text-slate-200'
+                                    : subState === 'partial'
+                                    ? 'bg-amber-950/20 border-amber-600/50 text-slate-200'
+                                    : 'bg-[#151a20] border-[#212831] text-slate-300'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="truncate max-w-[170px] text-slate-200 font-medium">
+                                    {sub.contractName}
+                                  </span>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    {!isLoad && subState === 'full' && (
+                                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950/80 text-emerald-300 border border-emerald-600/50 font-bold uppercase tracking-wider">
+                                        Fully Delivered
+                                      </span>
+                                    )}
+                                    {!isLoad && subState === 'partial' && (
+                                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-950/80 text-amber-300 border border-amber-600/50 font-bold uppercase tracking-wider">
+                                        Partially Delivered
+                                      </span>
+                                    )}
+                                    <span className="text-teal-300 font-bold">
+                                      {sub.scu} SCU {sub.completed ? '✓' : ''}
+                                    </span>
+                                  </div>
+                                </div>
+
+                                {!isLoad && (subState !== 'none' || sub.hasMultiplePickupsOneDelivery) && (
+                                  <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
+                                    <span className={subState === 'full' ? 'text-emerald-300 font-semibold' : subState === 'partial' ? 'text-amber-300 font-semibold' : 'text-slate-400'}>
+                                      Delivered: {subDelivered}/{sub.scu} SCU
+                                    </span>
+                                    {subToCollect > 0 ? (
+                                      <span className="text-amber-300/90 font-semibold">
+                                        {subToCollect} SCU needed to collect
+                                      </span>
+                                    ) : subPending > 0 && subReady > 0 ? (
+                                      <span className="text-teal-300 font-semibold">
+                                        {subReady} SCU in hold ready
+                                      </span>
+                                    ) : subState === 'full' ? (
+                                      <span className="text-emerald-400 font-semibold">All SCU collected</span>
+                                    ) : null}
+                                  </div>
+                                )}
+
+                                {subState === 'partial' ? (
+                                  <div className="space-y-1 pt-0.5">
+                                    {subDeliveredSizes.length > 0 && (
+                                      <div className="flex items-center gap-1 flex-wrap">
+                                        <span className="text-[9px] uppercase text-emerald-400 font-bold">Delivered:</span>
+                                        {subDeliveredSizes.map(({ size, count }) => (
+                                          <span
+                                            key={`del-${size}`}
+                                            className="text-[9px] px-1.5 py-0.2 rounded bg-emerald-950/60 text-emerald-200 border border-emerald-700/50 tabular-nums"
+                                          >
+                                            {count} pcs × {size} SCU
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
+                                    {subPendingSizes.length > 0 && (
+                                      <div className="flex items-center gap-1 flex-wrap">
+                                        <span className="text-[9px] uppercase text-amber-400 font-bold">Pending ({subPending} SCU):</span>
+                                        {subPendingSizes.map(({ size, count }) => (
+                                          <span
+                                            key={`pen-${size}`}
+                                            className="text-[9px] px-1.5 py-0.2 rounded bg-amber-950/60 text-amber-200 border border-amber-700/50 tabular-nums"
+                                          >
+                                            {count} pcs × {size} SCU
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : (
+                                  subSizes.length > 0 && (
+                                    <div className="flex items-center gap-1 flex-wrap">
+                                      {subSizes.map(({ size, count }) => (
+                                        <span
+                                          key={size}
+                                          className="text-[9px] px-1.5 py-0.2 rounded bg-[#191f26] text-slate-300 border border-[#2c3540] tabular-nums"
+                                        >
+                                          {count} pcs × {size} SCU
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Card Action Footer */}
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#2c3540] mt-auto flex-wrap">
+                    {isNext ? (
+                      <span className="text-[10px] uppercase tracking-wider font-bold text-teal-300 flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5 text-teal-400 animate-spin" />
+                        <span>NEXT TARGET</span>
+                      </span>
+                    ) : isDone ? (
+                      <span className="text-[10px] uppercase tracking-wider text-teal-400 font-bold flex items-center gap-1.5">
+                        <Check className="w-3.5 h-3.5" />
+                        <span>COMPLETED</span>
+                      </span>
+                    ) : !isLoad && (wp.deliveredScu || 0) > 0 ? (
+                      <span className="text-[10px] uppercase tracking-wider text-amber-300 font-bold">
+                        PARTIALLY DELIVERED
+                      </span>
+                    ) : (
+                      <span className="text-[10px] uppercase tracking-wider text-slate-500">
+                        UPCOMING LEG
+                      </span>
+                    )}
+
+                    <div className="flex items-center gap-2 flex-wrap ml-auto">
+                      {!isLoad && !isDone && wp.hasMultiPickupSingleDelivery && onPartialDeliverLocation && (
+                        <button
+                          type="button"
+                          disabled={(wp.readyToDeliverScu || 0) <= 0}
+                          onClick={() => onPartialDeliverLocation(wp.location)}
+                          title={
+                            (wp.readyToDeliverScu || 0) > 0
+                              ? `Deliver ${wp.readyToDeliverScu} SCU currently collected in hold`
+                              : 'Mark at least one pickup location as collected first'
+                          }
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-bold font-mono transition-all ${
+                            (wp.readyToDeliverScu || 0) > 0
+                              ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/60 hover:border-amber-400 cursor-pointer'
+                              : 'bg-[#191f26] text-slate-500 border border-[#2c3540] cursor-not-allowed opacity-60'
+                          }`}
+                        >
+                          {(wp.readyToDeliverScu || 0) > 0
+                            ? `Partial Deliver (${wp.readyToDeliverScu} SCU)`
+                            : 'Partial Deliver'}
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isCombined && onToggleLocationByName) {
+                            onToggleLocationByName(wp.location, isLoad ? 'pickup' : 'destination', !isDone);
+                          } else if (wp.stopId && onToggleLocationStop) {
+                            onToggleLocationStop(wp.contractId, wp.stopId);
+                          } else if (onToggleLocationByName) {
+                            onToggleLocationByName(wp.location, isLoad ? 'pickup' : 'destination', !isDone);
+                          }
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold font-mono transition-all cursor-pointer shadow-sm ${
+                          isDone
+                            ? 'bg-[#212831] hover:bg-[#2c3540] text-slate-300 hover:text-white border border-slate-700'
+                            : 'bg-teal-500/20 hover:bg-teal-500/30 text-teal-300 border border-teal-500/50 hover:border-teal-400'
+                        }`}
+                      >
+                        {isDone
+                          ? isCombined
+                            ? 'Mark Pending (Undo)'
+                            : 'Mark Pending'
+                          : isCombined
+                          ? isLoad
+                            ? `Collect All (${wp.combinedCount})`
+                            : `Deliver All (${wp.combinedCount})`
+                          : isLoad
+                          ? 'Mark Collected'
+                          : 'Mark Delivered'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Active Ship Contracts Manifest Drawer */}
+        {truckContracts.length > 0 && (
+          <div className="pt-3 border-t border-[#2c3540] space-y-2">
+            <div className="flex items-center justify-between text-xs font-mono text-slate-400">
+              <span className="font-bold text-slate-300">Active Ship Contracts Manifest ({truckContracts.length})</span>
+              <span className="text-amber-400 font-bold">Route Length: {totalRouteGm} GM</span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
+              {truckContracts.map((c) => {
+                const cTotalSCU = c.payloads.reduce((sum, p) => sum + p.qtySCU, 0);
+                const cCounts = getSortedSizeCountEntries(
+                  c.containers && c.containers.length > 0
+                    ? getContainerCountsFromBoxes(c.containers)
+                    : getContainerSizeCounts(cTotalSCU, c.maxBox || 32)
+                );
+                return (
+                  <div
+                    key={c.id}
+                    className="p-2.5 rounded-xl bg-[#191f26] border border-[#212831] flex items-center justify-between gap-2 text-xs font-mono"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="text-white font-bold truncate">{c.name}</div>
+                      <div className="text-[10px] text-teal-400">
+                        {cTotalSCU} SCU · {c.payout.toLocaleString()} aUEC
+                      </div>
+                      {cCounts.length > 0 && (
+                        <div className="flex items-center gap-1 flex-wrap">
+                          {cCounts.map(({ size, count }) => (
+                            <span
+                              key={size}
+                              className="text-[9px] px-1.5 py-0.2 rounded bg-[#191f26] text-teal-200 border border-[#2c3540] tabular-nums"
+                            >
+                              {count} pcs × {size} SCU
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onRemoveFromTruck(c.id)}
+                      className="p-1.5 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10 cursor-pointer ml-2 shrink-0 transition-colors"
+                      title="Remove from ship"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 3. Collapsible Interactive 3D Starmap (moved below waypoints & hidden by default) */}
+      <div className="w-full bg-[#191f26] border border-[#2c3540] rounded-2xl overflow-hidden shadow-xl">
+        <button
+          type="button"
+          onClick={() => setShowStarmap((prev) => !prev)}
+          aria-expanded={showStarmap}
+          className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 text-left font-mono hover:bg-[#191f26] transition-colors cursor-pointer"
+        >
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <Compass className="w-4 h-4 text-teal-400 shrink-0" />
+            <span className="text-xs font-bold uppercase tracking-wider text-teal-400">
+              Interactive 3D Starmap
+            </span>
+            <span className="text-[11px] text-slate-400">
+              {selectedSystem} · {totalRouteGm} GM · {optimizedWaypoints.length} stop{optimizedWaypoints.length === 1 ? '' : 's'}
+            </span>
+          </div>
+          <span className="text-[11px] font-bold text-teal-300 flex items-center gap-1 shrink-0">
+            <span>{showStarmap ? 'Hide Map' : 'Show Map'}</span>
+            {showStarmap ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+          </span>
+        </button>
+
+      {showStarmap && (
       <div
         ref={containerRef}
         onMouseDown={handleMouseDown}
@@ -1196,7 +2014,7 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
         onMouseLeave={handleMouseUp}
         onDoubleClick={handleDoubleClick}
         onContextMenu={(e) => e.preventDefault()}
-        className="w-full h-[540px] lg:h-[620px] 2xl:h-[720px] bg-[#080e1b] border border-[#1b2b45] rounded-2xl relative overflow-hidden overscroll-contain select-none cursor-grab active:cursor-grabbing flex flex-col shadow-[0_8px_30px_rgba(0,0,0,0.5)]"
+        className="w-full h-[540px] lg:h-[620px] 2xl:h-[720px] bg-[#191f26] border border-[#2c3540] rounded-2xl relative overflow-hidden overscroll-contain select-none cursor-grab active:cursor-grabbing flex flex-col shadow-[0_8px_30px_rgba(0,0,0,0.5)]"
       >
           {/* Top Left System Selector Tabs */}
           <div className="absolute top-4 left-4 z-20 flex flex-col gap-1.5">
@@ -1211,13 +2029,13 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
                   }}
                   className={`px-4 py-1.5 rounded-full text-xs font-mono font-bold tracking-wider flex items-center gap-2 transition-all cursor-pointer ${
                     isActive
-                      ? 'bg-[#38d9b9] text-[#05171a] shadow-[0_0_12px_rgba(56,217,185,0.4)]'
-                      : 'bg-[#0e1728]/90 border border-[#1d2d48] text-slate-300 hover:text-white hover:bg-[#14233c]'
+                      ? 'bg-[#d98a2b] text-[#12161b]'
+                      : 'bg-[#191f26]/90 border border-[#2c3540] text-slate-300 hover:text-white hover:bg-[#212831]'
                   }`}
                 >
                   <span
                     className={`w-2 h-2 rounded-full ${
-                      isActive ? 'bg-[#05171a]' : 'bg-slate-500'
+                      isActive ? 'bg-[#12161b]' : 'bg-slate-500'
                     }`}
                   />
                   <span>{sys.toUpperCase()}</span>
@@ -1233,7 +2051,7 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
                 <button
                   type="button"
                   onClick={handleFinalizeMission}
-                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-500 via-teal-400 to-emerald-500 hover:from-emerald-400 hover:to-teal-300 text-slate-950 font-mono text-xs font-black tracking-wider uppercase transition-all shadow-[0_0_20px_rgba(52,211,153,0.6)] flex items-center gap-2 cursor-pointer border border-emerald-300 pointer-events-auto animate-pulse"
+                  className="px-4 py-2 rounded-xl bg-[#3ba878] hover:bg-[#47b584] text-[#12161b] font-mono text-xs font-black tracking-wider uppercase transition-colors flex items-center gap-2 cursor-pointer border border-[#3ba878]/60 pointer-events-auto"
                 >
                   <CheckCircle2 className="w-4 h-4 stroke-[3]" />
                   <span>CONTRACT COMPLETE · CLEAR SHIP & MAP</span>
@@ -1243,7 +2061,7 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
                   <span className="text-[10px] uppercase font-mono tracking-widest text-slate-400 block mb-0.5">
                     OPTIMIZED ROUTE · {selectedSystem.toUpperCase()}
                   </span>
-                  <div className="px-3.5 py-1 rounded-lg bg-[#111c2e]/90 border border-amber-500/40 text-amber-300 font-mono text-xs font-bold shadow-[0_0_12px_rgba(245,158,11,0.2)]">
+                  <div className="px-3.5 py-1 rounded-lg bg-[#212831]/90 border border-amber-500/40 text-amber-300 font-mono text-xs font-bold">
                     ≈ {totalRouteGm} GM {totalRouteGm > 0 ? `(${(totalRouteGm / 149.6).toFixed(2)} AU)` : ''} · {optimizedWaypoints.length} STOPS
                   </div>
                 </div>
@@ -1255,13 +2073,13 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
           {selectedNode && (
             <div
               data-map-inspector="true"
-              className="absolute top-4 right-4 z-30 w-80 sm:w-96 max-h-[85%] overflow-y-auto overscroll-contain bg-[#0a1222]/95 backdrop-blur-md border border-[#203656] rounded-2xl p-4 shadow-2xl text-xs font-mono space-y-3 pointer-events-auto animate-fadeIn"
+              className="absolute top-4 right-4 z-30 w-80 sm:w-96 max-h-[85%] overflow-y-auto overscroll-contain bg-[#191f26]/98 border border-[#3b4654] rounded-2xl p-4 shadow-2xl text-xs font-mono space-y-3 pointer-events-auto animate-fadeIn"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-[#182942]">
+              <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-[#2c3540]">
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: selectedNode.color || '#38d9b9' }} />
+                    <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: selectedNode.color || '#d98a2b' }} />
                     <h4 className="font-scifi text-base font-bold text-white tracking-wide">{selectedNode.name}</h4>
                   </div>
                   <p className="text-[10px] text-slate-400 capitalize mt-0.5">{selectedNode.type} · {selectedNode.system} System</p>
@@ -1269,7 +2087,7 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
                 <button
                   type="button"
                   onClick={() => setSelectedNode(null)}
-                  className="p-1 text-slate-400 hover:text-white rounded-lg hover:bg-[#14233c] cursor-pointer"
+                  className="p-1 text-slate-400 hover:text-white rounded-lg hover:bg-[#212831] cursor-pointer"
                   title="Close Inspector"
                 >
                   <X className="w-4 h-4" />
@@ -1277,7 +2095,7 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
               </div>
 
               {/* Quick orbital metrics */}
-              <div className="grid grid-cols-2 gap-2 bg-[#060c18] p-2.5 rounded-xl border border-[#142236] text-[11px]">
+              <div className="grid grid-cols-2 gap-2 bg-[#151a20] p-2.5 rounded-xl border border-[#212831] text-[11px]">
                 <div>
                   <span className="text-slate-500 block text-[9px] uppercase font-bold">Orbit Distance</span>
                   <span className="text-amber-300 font-bold">{selectedNode.realGm} GM {selectedNode.realAU ? `(${selectedNode.realAU} AU)` : ''}</span>
@@ -1287,7 +2105,7 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
                   <span className="text-teal-300 font-bold truncate block">{selectedNode.faction || selectedNode.security}</span>
                 </div>
                 {(selectedNode.type === 'gateway' || selectedNode.type === 'station' || selectedNode.cargoElevator) && (
-                  <div className="col-span-2 pt-1.5 border-t border-[#142236] flex items-center justify-between gap-2">
+                  <div className="col-span-2 pt-1.5 border-t border-[#212831] flex items-center justify-between gap-2">
                     <span className="text-slate-500 text-[9px] uppercase font-bold shrink-0">Cargo Capability</span>
                     {(() => {
                       const nodeElType = selectedNode.cargoElevator || getCargoElevatorType(selectedNode.name);
@@ -1310,7 +2128,7 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
               </div>
 
               {selectedNode.description && (
-                <p className="text-[11px] text-slate-300 leading-relaxed bg-[#0c1626] p-2.5 rounded-xl border border-[#182a44]">
+                <p className="text-[11px] text-slate-300 leading-relaxed bg-[#191f26] p-2.5 rounded-xl border border-[#2c3540]">
                   {selectedNode.description}
                 </p>
               )}
@@ -1324,7 +2142,7 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
                   mergeContainerSizeCounts(nodeWaypoints.map((w) => w.containerCounts || {}))
                 );
                 return (
-                  <div className="p-2.5 rounded-xl bg-[#07131e] border border-teal-500/40 space-y-2">
+                  <div className="p-2.5 rounded-xl bg-[#191f26] border border-teal-500/40 space-y-2">
                     <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-teal-300">
                       <span className="flex items-center gap-1.5">
                         <Box className="w-3.5 h-3.5 text-teal-400" />
@@ -1367,7 +2185,7 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
                           )
                         : [];
                       return (
-                        <div key={sub.id} className="p-2.5 rounded-xl bg-[#080f1e] border border-[#17263d] space-y-1.5">
+                        <div key={sub.id} className="p-2.5 rounded-xl bg-[#191f26] border border-[#212831] space-y-1.5">
                           <div className="flex items-start justify-between gap-1.5">
                             <div className="min-w-0">
                               <span className="font-bold text-slate-100 truncate block text-[12px]">{sub.name}</span>
@@ -1477,7 +2295,7 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
                         y1={hStart.y}
                         x2={hEnd.x}
                         y2={hEnd.y}
-                        stroke="#38d9b9"
+                        stroke="#d98a2b"
                         strokeWidth="1"
                       />
                       <line
@@ -1485,7 +2303,7 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
                         y1={vStart.y}
                         x2={vEnd.x}
                         y2={vEnd.y}
-                        stroke="#38d9b9"
+                        stroke="#d98a2b"
                         strokeWidth="1"
                       />
                     </React.Fragment>
@@ -1512,7 +2330,7 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
                     key={`orbit-${node.id}`}
                     d={dParts.join(' ')}
                     fill="none"
-                    stroke="#1c2c44"
+                    stroke="#2c3540"
                     strokeWidth="1"
                     strokeDasharray={node.type === 'gateway' ? '3 3' : 'none'}
                     opacity={node.type === 'gateway' ? 0.35 : 0.6}
@@ -1597,7 +2415,7 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
                           y1={prev.y}
                           x2={pt.x}
                           y2={pt.y}
-                          stroke="#38d9b9"
+                          stroke="#d98a2b"
                           strokeWidth="6"
                           strokeLinecap="round"
                           opacity="0.18"
@@ -1608,7 +2426,7 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
                         y1={prev.y}
                         x2={pt.x}
                         y2={pt.y}
-                        stroke={isSolid ? '#38d9b9' : isNextLeg ? '#f59e0b' : '#a855f7'}
+                        stroke={isSolid ? '#d98a2b' : isNextLeg ? '#d98a2b' : '#c87b22'}
                         strokeWidth={isSolid ? 2.5 : isNextLeg ? 2.5 : 1.5}
                         strokeDasharray={isSolid ? undefined : isNextLeg ? '6 6' : '5 5'}
                         className={isSolid ? undefined : isNextLeg ? 'marching-ants-active' : 'marching-ants-pending'}
@@ -1628,12 +2446,12 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
                 );
                 return (
                   <g transform={`translate(${shipProj.x - 20}, ${shipProj.y - 20})`}>
-                    <circle cx={20} cy={20} r={12} fill="none" stroke="#38d9b9" strokeWidth="1.5">
+                    <circle cx={20} cy={20} r={12} fill="none" stroke="#d98a2b" strokeWidth="1.5">
                       <animate attributeName="r" from="10" to="24" dur="2s" repeatCount="indefinite" />
                       <animate attributeName="opacity" from="0.6" to="0" dur="2s" repeatCount="indefinite" />
                     </circle>
-                    <circle cx={20} cy={20} r={9} fill="#0b1726" stroke="#38d9b9" strokeWidth="2" />
-                    <polygon points="20,13 25,25 20,22 15,25" fill="#38d9b9" />
+                    <circle cx={20} cy={20} r={9} fill="#191f26" stroke="#d98a2b" strokeWidth="2" />
+                    <polygon points="20,13 25,25 20,22 15,25" fill="#d98a2b" />
                     <text x={20} y={35} textAnchor="middle" className="text-[8px] font-mono font-bold fill-teal-300 select-none">
                       YOUR SHIP
                     </text>
@@ -1686,7 +2504,7 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
                             cy={posY}
                             r={nodeRadius + 4}
                             fill="none"
-                            stroke="#38d9b9"
+                            stroke="#d98a2b"
                             strokeWidth="2"
                           >
                             <animate
@@ -1709,7 +2527,7 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
                             cy={posY}
                             r={nodeRadius + 4}
                             fill="none"
-                            stroke="#38d9b9"
+                            stroke="#d98a2b"
                             strokeWidth="1.5"
                           >
                             <animate
@@ -1734,15 +2552,15 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
                             cy={posY}
                             r={nodeRadius + 8}
                             fill="none"
-                            stroke="#38d9b9"
+                            stroke="#d98a2b"
                             strokeWidth="1.5"
                             strokeDasharray="3 3"
                             opacity="0.8"
                           />
-                          <line x1={posX - nodeRadius - 14} y1={posY} x2={posX - nodeRadius - 5} y2={posY} stroke="#38d9b9" strokeWidth="2" />
-                          <line x1={posX + nodeRadius + 5} y1={posY} x2={posX + nodeRadius + 14} y2={posY} stroke="#38d9b9" strokeWidth="2" />
-                          <line x1={posX} y1={posY - nodeRadius - 14} x2={posX} y2={posY - nodeRadius - 5} stroke="#38d9b9" strokeWidth="2" />
-                          <line x1={posX} y1={posY + nodeRadius + 5} x2={posX} y2={posY + nodeRadius + 14} stroke="#38d9b9" strokeWidth="2" />
+                          <line x1={posX - nodeRadius - 14} y1={posY} x2={posX - nodeRadius - 5} y2={posY} stroke="#d98a2b" strokeWidth="2" />
+                          <line x1={posX + nodeRadius + 5} y1={posY} x2={posX + nodeRadius + 14} y2={posY} stroke="#d98a2b" strokeWidth="2" />
+                          <line x1={posX} y1={posY - nodeRadius - 14} x2={posX} y2={posY - nodeRadius - 5} stroke="#d98a2b" strokeWidth="2" />
+                          <line x1={posX} y1={posY + nodeRadius + 5} x2={posX} y2={posY + nodeRadius + 14} stroke="#d98a2b" strokeWidth="2" />
                         </g>
                       )}
 
@@ -1754,14 +2572,14 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
                         fill={node.color}
                         stroke={
                           hasNextTarget
-                            ? '#38d9b9'
+                            ? '#d98a2b'
                             : activeStop
                             ? isAllCompleted
-                              ? '#38d9b9'
+                              ? '#d98a2b'
                               : activeStop.type === 'load'
-                              ? '#38d9b9'
-                              : '#c084fc'
-                            : '#253b5c'
+                              ? '#d98a2b'
+                              : '#d98a2b'
+                            : '#3b4654'
                         }
                         strokeWidth={hasNextTarget ? 3 : activeStop ? 2.5 : 1}
                         opacity={activeStop ? 1 : 0.9}
@@ -1782,7 +2600,7 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
                               cx={subProj.x}
                               cy={subProj.y}
                               r={Math.max(2.2, 3 * subProj.scale)}
-                              fill="#64748b"
+                              fill="#6c7885"
                               opacity="0.75"
                             />
                             <text
@@ -1819,15 +2637,15 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
                             cx={0}
                             cy={0}
                             r={10}
-                            fill={isAllCompleted ? '#092a2a' : hasNextTarget ? '#0a3536' : activeStop.type === 'load' ? '#0f2c31' : '#271938'}
-                            stroke={isAllCompleted ? '#38d9b9' : hasNextTarget ? '#38d9b9' : activeStop.type === 'load' ? '#38d9b9' : '#c084fc'}
+                            fill={isAllCompleted ? '#1c2630' : hasNextTarget ? '#1c2630' : activeStop.type === 'load' ? '#1c2630' : '#2a2117'}
+                            stroke={isAllCompleted ? '#d98a2b' : hasNextTarget ? '#d98a2b' : activeStop.type === 'load' ? '#d98a2b' : '#d98a2b'}
                             strokeWidth="2"
                           />
                           {isAllCompleted ? (
                             <path
                               d="M -3 0 L -1 3 L 4 -2"
                               fill="none"
-                              stroke="#38d9b9"
+                              stroke="#d98a2b"
                               strokeWidth="2"
                             />
                           ) : (
@@ -1850,8 +2668,8 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
                                 width={70}
                                 height={14}
                                 rx={4}
-                                fill="#0b2226"
-                                stroke="#38d9b9"
+                                fill="#1c2630"
+                                stroke="#d98a2b"
                                 strokeWidth={1}
                               />
                               <text
@@ -1874,8 +2692,8 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
                                 width={84}
                                 height={14}
                                 rx={4}
-                                fill="#1e1b4b"
-                                stroke="#818cf8"
+                                fill="#1c2430"
+                                stroke="#5b9bd5"
                                 strokeWidth={1}
                               />
                               <text
@@ -1898,7 +2716,7 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
 
           {/* Canvas Controls bottom bar */}
           <div className="absolute bottom-4 left-4 right-4 z-20 flex items-center justify-between text-xs font-mono text-slate-400 pointer-events-none">
-            <div className="flex items-center gap-1.5 pointer-events-auto bg-[#0a1222]/90 border border-[#1e2e48] rounded-xl px-2.5 py-1">
+            <div className="flex items-center gap-1.5 pointer-events-auto bg-[#191f26]/90 border border-[#2c3540] rounded-xl px-2.5 py-1">
               <button
                 onClick={() => setZoom((z) => Math.max(0.4, z - 0.2))}
                 className="p-1 hover:text-white cursor-pointer"
@@ -1920,7 +2738,7 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
               >
                 <RotateCcw className="w-4 h-4" />
               </button>
-              <span className="w-px h-4 bg-[#1e2e48] mx-0.5" />
+              <span className="w-px h-4 bg-[#2c3540] mx-0.5" />
               <button
                 type="button"
                 onClick={() => {
@@ -1954,7 +2772,7 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
               </button>
             </div>
 
-            <div className="hidden sm:block text-[11px] bg-[#0a1222]/90 border border-[#1e2e48] rounded-xl px-3 py-1">
+            <div className="hidden sm:block text-[11px] bg-[#191f26]/90 border border-[#2c3540] rounded-xl px-3 py-1">
               <span>
                 {dragMode === 'rotate'
                   ? 'drag: 3D rotate · right-drag: pan · scroll: zoom · 2×click'
@@ -1963,763 +2781,25 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
             </div>
 
             {/* Legend */}
-            <div className="flex items-center gap-3 bg-[#0a1222]/90 border border-[#1e2e48] rounded-xl px-3 py-1 text-[11px]">
+            <div className="flex items-center gap-3 bg-[#191f26]/90 border border-[#2c3540] rounded-xl px-3 py-1 text-[11px]">
               <div className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-[#38d9b9]"></span>
-                <span className="text-teal-300">load / completed</span>
+                <span className="w-2.5 h-2.5 rounded-full bg-[#d98a2b]"></span>
+                <span className="text-teal-300">Pickup / Done</span>
               </div>
               <div className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-[#c084fc]"></span>
-                <span className="text-purple-300">unload</span>
+                <span className="w-2.5 h-2.5 rounded-full bg-[#d98a2b]"></span>
+                <span className="text-purple-300">Delivery</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#e8b46d]"></span>
+                <span className="text-amber-300">Next Stop</span>
               </div>
             </div>
           </div>
         </div>
-
-      {/* 2. Accepted Contracts SCU Crate Breakdown & sc-cargo.space Grid-Fit Telemetry */}
-      <div className="w-full bg-[#080e1b] border border-[#1b2b45] rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-xl">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-[#182740]">
-          <div className="space-y-1">
-            <div className="text-xs font-mono font-bold text-teal-400 uppercase tracking-wider flex items-center gap-2 flex-wrap">
-              <Layers className="w-4 h-4 text-teal-400 shrink-0" />
-              <span>ACCEPTED CONTRACTS SCU CRATE BREAKDOWN &amp; GRID FIT</span>
-              <span className="text-[10px] px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-300 border border-teal-500/30 tabular-nums">
-                {cargoFitTelemetry.totalCratesCount} CRATES · {cargoFitTelemetry.totalScopedSCU} SCU
-                {cargoFitTelemetry.totalDeliveredSCU > 0
-                  ? ` (${cargoFitTelemetry.totalDeliveredSCU} SCU DELIVERED)`
-                  : ''}
-              </span>
-            </div>
-            <div className="text-[11px] font-mono text-slate-400 flex items-center gap-1.5 flex-wrap">
-              <span>
-                {crateScope === 'accepted'
-                  ? `Pending pickup across ${cargoFitTelemetry.scopedContractCount} contract${cargoFitTelemetry.scopedContractCount === 1 ? '' : 's'}`
-                  : `Loaded in hold across ${cargoFitTelemetry.scopedContractCount} contract${cargoFitTelemetry.scopedContractCount === 1 ? '' : 's'}`}{' '}
-                against <strong className="text-slate-200">{activeShip.name}</strong>
-                {activeShip.isConcept && (
-                  <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
-                    CONCEPT
-                  </span>
-                )}{' '}
-                ({cargoFitTelemetry.haulableSCU} SCU haulable
-                {cargoFitTelemetry.manualOnlySCU > 0 ? ` · +${cargoFitTelemetry.manualOnlySCU} elev. manual-only` : ''}
-                {cargoFitTelemetry.vaultSCU > 0 ? ` · +${cargoFitTelemetry.vaultSCU} vault excluded` : ''}) per
-              </span>
-              <a
-                href="https://sc-cargo.space/"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-teal-300 hover:text-teal-200 underline inline-flex items-center gap-1 font-bold"
-              >
-                <span>sc-cargo.space</span>
-                <ExternalLink className="w-3 h-3" />
-              </a>
-            </div>
-          </div>
-
-          {/* Active Ship Selector + Contract Scope Switcher */}
-          <div className="flex items-center gap-2 flex-wrap">
-            {onSelectShipId && (
-              <div className="relative" data-nav-ship-dropdown="true">
-                <button
-                  type="button"
-                  onClick={() => setIsShipPickerOpen((v) => !v)}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#070d17] hover:bg-[#0e192b] border border-[#1d2d48] hover:border-teal-400 text-xs font-mono text-slate-200 flex items-center gap-2 cursor-pointer transition-colors"
-                  title="Change active ship to check sc-cargo.space cargo grid limits"
-                >
-                  <Rocket className="w-3.5 h-3.5 text-teal-400 shrink-0" />
-                  <span className="font-bold text-white truncate max-w-[170px]">{activeShip.name}</span>
-                  {activeShip.isConcept && (
-                    <span className="text-[9px] font-bold uppercase tracking-wider px-1 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 shrink-0">
-                      CONCEPT
-                    </span>
-                  )}
-                  <span className="text-teal-300 font-bold text-[11px]">
-                    ({cargoFitTelemetry.haulableSCU} SCU)
-                  </span>
-                </button>
-
-                {isShipPickerOpen && (
-                  <div className="absolute right-0 top-full mt-1 w-72 max-h-64 overflow-y-auto bg-[#070d18] border border-teal-500/40 rounded-xl shadow-2xl z-50 divide-y divide-[#17253b]">
-                    <div className="p-2 sticky top-0 bg-[#070d18] border-b border-[#17253b] z-10">
-                      <div className="relative">
-                        <input
-                          type="text"
-                          autoFocus
-                          value={shipSearch}
-                          onChange={(e) => setShipSearch(e.target.value)}
-                          placeholder="Switch ship (Ironclad, C2, Raft)..."
-                          className="w-full bg-[#0a1220] border border-[#1e304f] focus:border-teal-400 rounded-lg pl-7 pr-2.5 py-1 text-xs text-white font-mono focus:outline-none"
-                        />
-                        <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2 top-1.5 pointer-events-none" />
-                      </div>
-                    </div>
-                    <div className="divide-y divide-[#132035]">
-                      {filteredFleet.map((ship) => {
-                        const sHaul = getShipHaulingCapacity(ship, false);
-                        return (
-                          <button
-                            key={ship.id}
-                            type="button"
-                            onClick={() => {
-                              onSelectShipId(ship.id);
-                              setIsShipPickerOpen(false);
-                              setShipSearch('');
-                            }}
-                            className={`w-full text-left px-3 py-2 text-xs font-mono flex items-center justify-between gap-2 transition-colors cursor-pointer ${
-                              ship.id === activeShip.id
-                                ? 'bg-teal-500/20 text-teal-300 font-bold'
-                                : 'text-slate-200 hover:bg-[#122036]'
-                            }`}
-                          >
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="truncate font-bold text-white">{ship.name}</span>
-                              {ship.isConcept && (
-                                <span className="text-[9px] font-bold uppercase tracking-wider px-1 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 shrink-0">
-                                  CONCEPT
-                                </span>
-                              )}
-                            </div>
-                            <span className="text-teal-400 font-bold shrink-0 text-[11px]">{sHaul} SCU</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div className="bg-[#070d17] p-1 rounded-lg border border-[#1a2c47] flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setCrateScope('accepted')}
-                className={`px-2.5 py-1 rounded text-[11px] font-mono font-bold transition-all cursor-pointer ${
-                  crateScope === 'accepted'
-                    ? 'bg-teal-500/20 text-teal-300 border border-teal-500/40 shadow-[0_0_8px_rgba(56,217,185,0.2)]'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                TO BE COLLECTED ({cargoFitTelemetry.totalToCollectSCU} SCU)
-              </button>
-              <button
-                type="button"
-                onClick={() => setCrateScope('ship')}
-                className={`px-2.5 py-1 rounded text-[11px] font-mono font-bold transition-all cursor-pointer ${
-                  crateScope === 'ship'
-                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-[0_0_8px_rgba(245,158,11,0.2)]'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                ON SHIP ({cargoFitTelemetry.totalOnShipSCU} SCU)
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* 7-Tile Crate Breakdown Grid (32, 24, 16, 8, 4, 2, 1 SCU) matching Ship View */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
-          {SCU_SIZES.map((boxSize) => {
-            const count = cargoFitTelemetry.crateBreakdown[boxSize] || 0;
-            const totalVol = count * boxSize;
-            const maxOnShip = cargoFitTelemetry.shipMaxSizeCounts[boxSize] || 0;
-            const offGridCount = cargoFitTelemetry.offGridBySize[boxSize]?.count || 0;
-            const overGridLimit = count > maxOnShip || offGridCount > 0;
-
-            return (
-              <div
-                key={boxSize}
-                className={`rounded-lg p-2.5 border font-mono transition-all text-center ${
-                  overGridLimit
-                    ? 'bg-red-950/40 border-red-500/60 text-red-200 shadow-[0_0_12px_rgba(239,68,68,0.15)]'
-                    : count > 0
-                    ? 'bg-[#0d1728] border-teal-500/40 text-teal-200'
-                    : maxOnShip === 0
-                    ? 'bg-[#060a12] border-[#111c2d] text-slate-600 opacity-55'
-                    : 'bg-[#070c16] border-[#142338] text-slate-500 opacity-75'
-                }`}
-              >
-                <div className="text-[10px] uppercase font-bold tracking-wider">
-                  {boxSize} SCU CRATE
-                </div>
-                <div className="text-xl font-bold font-mono text-white tabular-nums my-0.5">
-                  ×{count}
-                </div>
-                <div
-                  className={`text-[10px] ${
-                    overGridLimit ? 'text-red-300 font-bold' : 'text-teal-400/80'
-                  }`}
-                >
-                  {totalVol} SCU · Max {maxOnShip}
-                </div>
-                {offGridCount > 0 && (
-                  <div className="mt-1 text-[10px] font-bold text-red-300 bg-red-500/20 border border-red-500/40 rounded px-1.5 py-0.5 tabular-nums">
-                    {offGridCount} off-grid
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Off-Grid Warning Banner per sc-cargo.space grid geometry */}
-        {cargoFitTelemetry.hasFitWarning && (
-          <div className="p-3.5 rounded-xl bg-red-950/35 border border-red-500/50 space-y-2.5 text-xs font-mono">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="flex items-start sm:items-center gap-2 text-red-300 font-bold">
-                <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5 sm:mt-0" />
-                <span>
-                  GRID FIT WARNING · NOT ALL CRATE SIZES FIT {activeShip.name.toUpperCase()}&apos;S CARGO GRID (SOURCE:{' '}
-                  <a
-                    href="https://sc-cargo.space/"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="underline hover:text-white"
-                  >
-                    sc-cargo.space
-                  </a>
-                  )
-                </span>
-              </div>
-
-              {cargoFitTelemetry.unassignedCount > 0 && (
-                <span className="px-2.5 py-0.5 rounded bg-red-500/20 border border-red-500/50 text-red-200 font-bold text-[11px] tabular-nums self-start sm:self-auto shrink-0">
-                  {cargoFitTelemetry.unassignedCount} CRATE
-                  {cargoFitTelemetry.unassignedCount === 1 ? '' : 'S'} ({cargoFitTelemetry.totalOffGridSCU} SCU) OFF-GRID
-                </span>
-              )}
-            </div>
-
-            {cargoFitTelemetry.offGridEntries.length > 0 ? (
-              <div className="space-y-1.5">
-                <div className="text-[11px] text-red-200/90">
-                  Containers going off-grid after 3D grid packing ({activeShip.gridConfig}):
-                </div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  {cargoFitTelemetry.offGridEntries.map(({ size, count, scu, reasons }) => (
-                    <div
-                      key={size}
-                      title={reasons.join(' | ')}
-                      className="px-2.5 py-1 rounded-lg bg-[#1a0b10] border border-red-500/50 text-red-200 flex items-center gap-2 text-[11px] tabular-nums"
-                    >
-                      <span className="font-black text-red-300">
-                        {count} pcs × {size} SCU
-                      </span>
-                      <span className="text-red-400/90">({scu} SCU off-grid)</span>
-                      {reasons[0] && (
-                        <span className="text-[10px] text-amber-300/90 border-l border-red-500/30 pl-2">
-                          {reasons[0]}
-                        </span>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ) : (
-              <div className="text-[11px] text-amber-300">
-                Total volume ({cargoFitTelemetry.totalScopedSCU} SCU) exceeds {activeShip.name} haulable limit ({cargoFitTelemetry.haulableSCU} SCU) by{' '}
-                <strong>{cargoFitTelemetry.totalScopedSCU - cargoFitTelemetry.haulableSCU} SCU</strong>.
-              </div>
-            )}
-          </div>
-        )}
+      )}
       </div>
 
-      {/* 3. Expansive Relocated Waypoint Manifest & Route Dispatch Deck (Full Width Below Starmap) */}
-      <div className="w-full bg-[#080e1b] border border-[#1b2b45] rounded-2xl p-5 space-y-4 shadow-xl">
-        {/* Manifest Header Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#182740]">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-teal-500/10 border border-teal-500/30 text-teal-400">
-              <Compass className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="font-scifi text-base font-bold tracking-wider text-white uppercase">
-                  OPTIMIZED ROUTE MANIFEST · {selectedSystem.toUpperCase()}
-                </h3>
-                <span className="text-[11px] font-mono text-teal-300 bg-teal-500/15 px-2.5 py-0.5 rounded-full border border-teal-500/40 font-bold">
-                  {optimizedWaypoints.length} WAYPOINTS
-                </span>
-                {isAllRouteCompleted ? (
-                  <span className="text-[11px] font-mono text-emerald-300 bg-emerald-500/20 px-2.5 py-0.5 rounded-full border border-emerald-500/50 font-bold flex items-center gap-1">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                    ALL LEGS DELIVERED (100%)
-                  </span>
-                ) : (
-                  <span className="text-[11px] font-mono text-amber-300 bg-amber-500/15 px-2.5 py-0.5 rounded-full border border-amber-500/40 font-bold">
-                    {optimizedWaypoints.filter((w) => w.completed).length} / {optimizedWaypoints.length} COMPLETED
-                  </span>
-                )}
-              </div>
-              <p className="text-xs font-mono text-slate-400 mt-0.5">
-                Density-First Quantum Dispatch: High-volume multi-contract pickup hubs prioritized first to optimize cargo hold utilization.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <div className="p-2 px-3 rounded-xl bg-[#0d1728] border border-[#1d3150] flex items-center gap-2 text-xs font-mono">
-              <Navigation className="w-4 h-4 text-teal-400 shrink-0" />
-              <span className="text-slate-500 text-[10px] uppercase font-bold">Base:</span>
-              <span className="text-white font-bold">{currentShipLocation || 'Set Location'}</span>
-              <button
-                type="button"
-                onClick={onOpenSelectLocation}
-                className="text-[11px] text-teal-300 hover:text-white underline cursor-pointer ml-1"
-              >
-                Change
-              </button>
-            </div>
-
-            <div className="p-2 px-3.5 rounded-xl bg-[#0d1728] border border-amber-500/30 text-amber-300 font-mono text-xs font-bold">
-              Total Route: {totalRouteGm} GM
-            </div>
-          </div>
-        </div>
-
-        {/* All Route Legs Completed Celebration & Finalizer Card */}
-        {isAllRouteCompleted && (
-          <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-emerald-950/90 via-[#0a1b24] to-teal-950/90 border border-emerald-500/50 shadow-[0_0_30px_rgba(16,185,129,0.25)] flex flex-col md:flex-row md:items-center justify-between gap-4 animate-fadeIn">
-            <div className="flex items-center gap-3.5">
-              <div className="p-3 rounded-xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 shrink-0">
-                <CheckCircle2 className="w-6 h-6 stroke-[2.5]" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h4 className="font-scifi text-base font-bold text-white tracking-wide">
-                    ALL LEGS DELIVERED · CONTRACT READY TO COMPLETE
-                  </h4>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/30 text-emerald-300 font-bold border border-emerald-500/50">
-                    100% COMPLETED
-                  </span>
-                </div>
-                <p className="text-xs font-mono text-emerald-200/80 mt-1 leading-relaxed">
-                  All pickup and delivery locations are fulfilled! Click below to complete your contract, archive to history, and unload your ship so it doesn&apos;t populate when you add your next haul.
-                </p>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleFinalizeMission}
-              className="px-6 py-3 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-mono text-xs font-black tracking-wider uppercase transition-all shadow-[0_0_20px_rgba(52,211,153,0.5)] flex items-center justify-center gap-2 cursor-pointer shrink-0"
-            >
-              <Check className="w-4 h-4 stroke-[3]" />
-              <span>CONTRACT COMPLETE · CLEAR SHIP</span>
-            </button>
-          </div>
-        )}
-
-        {/* Empty state or Responsive 4-column / 3-column / 2-column grid of spacious waypoint cards */}
-        {optimizedWaypoints.length === 0 ? (
-          <div className="p-10 text-center text-xs font-mono text-slate-500 space-y-2 bg-[#091120] rounded-xl border border-[#142338]">
-            <Compass className="w-8 h-8 text-slate-600 mx-auto" />
-            <p className="text-slate-400 font-bold">No active hauling contracts assigned to ship in {selectedSystem}.</p>
-            <p className="text-[11px] text-slate-500">
-              Go to Hauling or Truck View and click &quot;+ ADD TO SHIP&quot; to populate your Quantum flight route.
-            </p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
-            {optimizedWaypoints.map((wp) => {
-              const isLoad = wp.type === 'load';
-              const isDone = wp.completed;
-              const isNext = wp.isNextTarget;
-              const isCombined = Boolean(wp.combinedCount && wp.combinedCount > 1);
-
-              return (
-                <div
-                  key={`${wp.orderIndex}-${wp.location}`}
-                  className={`p-4 rounded-xl border text-xs font-mono transition-all flex flex-col justify-between space-y-3 ${
-                    isNext
-                      ? 'bg-[#0b1c25] border-teal-400/80 shadow-[0_0_20px_rgba(56,217,185,0.2)] ring-1 ring-teal-400/50'
-                      : isDone
-                      ? 'bg-[#09111c] border-[#162740] opacity-75'
-                      : 'bg-[#0a1424] border-[#1d2f4a] hover:border-slate-500/60'
-                  }`}
-                >
-                  {/* Card Header */}
-                  <div className="space-y-2.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span
-                          className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
-                            isDone
-                              ? 'bg-teal-500/20 text-teal-300 border border-teal-500/50'
-                              : isNext
-                              ? 'bg-teal-400 text-[#05171a] font-black shadow-[0_0_10px_rgba(56,217,185,0.6)]'
-                              : 'bg-[#15233a] text-slate-300 border border-slate-700'
-                          }`}
-                        >
-                          {isDone ? '✓' : wp.orderIndex}
-                        </span>
-
-                        <div className="min-w-0">
-                          <h4 className="font-bold text-white text-sm tracking-wide break-words">
-                            {wp.location}
-                          </h4>
-                          <div className="flex items-center gap-1.5 flex-wrap mt-1">
-                            {(() => {
-                              const wpElType = getCargoElevatorType(wp.location);
-                              return (
-                                <span
-                                  title={getCargoElevatorTooltip(wpElType)}
-                                  className={`text-[9px] px-2 py-0.5 rounded font-mono font-bold uppercase tracking-wider whitespace-nowrap ${
-                                    wpElType === 'external'
-                                      ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-800/60'
-                                      : 'bg-amber-950/80 text-amber-300 border border-amber-800/60'
-                                  }`}
-                                >
-                                  {getCargoElevatorLabel(wpElType, 'compact')}
-                                </span>
-                              );
-                            })()}
-                            {isCombined && (
-                              <span className="text-[9px] px-2 py-0.5 rounded font-mono font-bold bg-indigo-950/90 text-indigo-300 border border-indigo-700/80 flex items-center gap-1">
-                                <Layers className="w-3 h-3 text-indigo-400" />
-                                <span>{wp.combinedCount}× COMBINED {isLoad ? 'PICKUP' : 'DELIVERY'}</span>
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Leg Distance */}
-                      <div className="text-right shrink-0">
-                        <span className="text-amber-400 font-bold text-xs bg-amber-500/10 px-2 py-1 rounded border border-amber-500/20">
-                          {wp.distFromPrevGm > 0 ? `+${wp.distFromPrevGm} GM` : '0 GM'}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Cargo Summary Line */}
-                    <div className="p-2.5 rounded-lg bg-[#060b13] border border-[#16253c] flex items-center justify-between text-xs">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`font-black uppercase tracking-wider text-[11px] px-2 py-0.5 rounded ${
-                            isLoad
-                              ? 'bg-teal-500/20 text-teal-300 border border-teal-500/30'
-                              : 'bg-purple-500/20 text-purple-300 border border-purple-500/30'
-                          }`}
-                        >
-                          {isLoad ? 'COLLECT' : 'DELIVER'}
-                        </span>
-                        <span className="text-slate-200 font-semibold">{wp.commodity}</span>
-                      </div>
-                      <span className="font-bold text-teal-300">{wp.scu} SCU</span>
-                    </div>
-
-                    {/* Station Container Size Breakdown (Aggregated Across All Contracts Here) */}
-                    {(() => {
-                      const sizeEntries = getSortedSizeCountEntries(wp.containerCounts || {});
-                      if (sizeEntries.length === 0) return null;
-                      return (
-                        <div className="p-2.5 rounded-lg bg-[#050b16] border border-[#162742] space-y-1.5">
-                          <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-slate-400 font-bold">
-                            <span className="flex items-center gap-1">
-                              <Box className="w-3 h-3 text-teal-400" />
-                              <span>Station Containers ({isLoad ? 'Load' : 'Unload'})</span>
-                            </span>
-                            <span className="text-slate-500">
-                              {sizeEntries.reduce((sum, e) => sum + e.count, 0)} pcs total
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            {sizeEntries.map(({ size, count }) => (
-                              <span
-                                key={size}
-                                className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded tabular-nums border ${
-                                  isLoad
-                                    ? 'bg-teal-950/70 text-teal-200 border-teal-600/40'
-                                    : 'bg-purple-950/70 text-purple-200 border-purple-600/40'
-                                }`}
-                              >
-                                {count} pcs size {size} SCU
-                              </span>
-                            ))}
-                          </div>
-                        </div>
-                      );
-                    })()}
-
-                    {/* Partial Delivery Header Summary Bar (when multi-pickup delivery has partial progress) */}
-                    {!isLoad && (wp.deliveredScu || 0) > 0 && !isDone && (
-                      <div className="px-2.5 py-1.5 rounded-lg bg-amber-950/35 border border-amber-500/40 flex items-center justify-between gap-2 text-[10px] font-mono">
-                        <span className="text-amber-300 font-bold uppercase tracking-wider">
-                          Partial Delivery: {wp.deliveredScu}/{wp.scu} SCU
-                        </span>
-                        {(wp.toCollectScu || 0) > 0 && (
-                          <span className="text-amber-200/90 font-semibold">
-                            {wp.toCollectScu} SCU to collect
-                          </span>
-                        )}
-                      </div>
-                    )}
-
-                    {/* Merged Manifest (when multiple contracts share location or multi-pickup delivery tracking is active) */}
-                    {wp.subStops && (wp.subStops.length > 1 || (!isLoad && wp.hasMultiPickupSingleDelivery)) && (
-                      <div className="pt-2 pb-1 border-t border-[#16273f]/60 space-y-1.5">
-                        <div className="text-[10px] uppercase tracking-wider text-slate-400 font-bold flex items-center justify-between">
-                          <span>
-                            {wp.subStops.length > 1
-                              ? `Merged Manifest (${wp.subStops.length} Contracts):`
-                              : 'Delivery Manifest (Multi-Pickup):'}
-                          </span>
-                          <span className="text-teal-400 font-bold">
-                            {!isLoad && (wp.deliveredScu || 0) > 0
-                              ? `${wp.deliveredScu}/${wp.scu} SCU Delivered`
-                              : `${wp.scu} Total SCU`}
-                          </span>
-                        </div>
-                        <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
-                          {wp.subStops.map((sub, i) => {
-                            const subSizes = getSortedSizeCountEntries(sub.containerCounts || {});
-                            const subDelivered = sub.deliveredScu || 0;
-                            const subPending = Math.max(0, sub.scu - subDelivered);
-                            const subToCollect = sub.toCollectScu || 0;
-                            const subReady = sub.readyToDeliverScu || 0;
-                            const subState = sub.deliveryState || (sub.completed ? 'full' : subDelivered > 0 ? 'partial' : 'none');
-                            const subDeliveredSizes = getSortedSizeCountEntries(sub.deliveredSizeCounts || {});
-                            const subPendingSizes = getSortedSizeCountEntries(sub.pendingSizeCounts || {});
-
-                            return (
-                              <div
-                                key={i}
-                                className={`text-[11px] font-mono px-2.5 py-2 rounded border space-y-1.5 ${
-                                  subState === 'full'
-                                    ? 'bg-emerald-950/20 border-emerald-700/50 text-slate-200'
-                                    : subState === 'partial'
-                                    ? 'bg-amber-950/20 border-amber-600/50 text-slate-200'
-                                    : 'bg-[#070e1a] border-[#15253e] text-slate-300'
-                                }`}
-                              >
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="truncate max-w-[170px] text-slate-200 font-medium">
-                                    {sub.contractName}
-                                  </span>
-                                  <div className="flex items-center gap-1.5 shrink-0">
-                                    {!isLoad && subState === 'full' && (
-                                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950/80 text-emerald-300 border border-emerald-600/50 font-bold uppercase tracking-wider">
-                                        Fully Delivered
-                                      </span>
-                                    )}
-                                    {!isLoad && subState === 'partial' && (
-                                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-950/80 text-amber-300 border border-amber-600/50 font-bold uppercase tracking-wider">
-                                        Partially Delivered
-                                      </span>
-                                    )}
-                                    <span className="text-teal-300 font-bold">
-                                      {sub.scu} SCU {sub.completed ? '✓' : ''}
-                                    </span>
-                                  </div>
-                                </div>
-
-                                {!isLoad && (subState !== 'none' || sub.hasMultiplePickupsOneDelivery) && (
-                                  <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
-                                    <span className={subState === 'full' ? 'text-emerald-300 font-semibold' : subState === 'partial' ? 'text-amber-300 font-semibold' : 'text-slate-400'}>
-                                      Delivered: {subDelivered}/{sub.scu} SCU
-                                    </span>
-                                    {subToCollect > 0 ? (
-                                      <span className="text-amber-300/90 font-semibold">
-                                        {subToCollect} SCU needed to collect
-                                      </span>
-                                    ) : subPending > 0 && subReady > 0 ? (
-                                      <span className="text-teal-300 font-semibold">
-                                        {subReady} SCU in hold ready
-                                      </span>
-                                    ) : subState === 'full' ? (
-                                      <span className="text-emerald-400 font-semibold">All SCU collected</span>
-                                    ) : null}
-                                  </div>
-                                )}
-
-                                {subState === 'partial' ? (
-                                  <div className="space-y-1 pt-0.5">
-                                    {subDeliveredSizes.length > 0 && (
-                                      <div className="flex items-center gap-1 flex-wrap">
-                                        <span className="text-[9px] uppercase text-emerald-400 font-bold">Delivered:</span>
-                                        {subDeliveredSizes.map(({ size, count }) => (
-                                          <span
-                                            key={`del-${size}`}
-                                            className="text-[9px] px-1.5 py-0.2 rounded bg-emerald-950/60 text-emerald-200 border border-emerald-700/50 tabular-nums"
-                                          >
-                                            {count} pcs × {size} SCU
-                                          </span>
-                                        ))}
-                                      </div>
-                                    )}
-                                    {subPendingSizes.length > 0 && (
-                                      <div className="flex items-center gap-1 flex-wrap">
-                                        <span className="text-[9px] uppercase text-amber-400 font-bold">Pending ({subPending} SCU):</span>
-                                        {subPendingSizes.map(({ size, count }) => (
-                                          <span
-                                            key={`pen-${size}`}
-                                            className="text-[9px] px-1.5 py-0.2 rounded bg-amber-950/60 text-amber-200 border border-amber-700/50 tabular-nums"
-                                          >
-                                            {count} pcs × {size} SCU
-                                          </span>
-                                        ))}
-                                      </div>
-                                    )}
-                                  </div>
-                                ) : (
-                                  subSizes.length > 0 && (
-                                    <div className="flex items-center gap-1 flex-wrap">
-                                      {subSizes.map(({ size, count }) => (
-                                        <span
-                                          key={size}
-                                          className="text-[9px] px-1.5 py-0.2 rounded bg-[#0c1628] text-slate-300 border border-[#1d3254] tabular-nums"
-                                        >
-                                          {count} pcs × {size} SCU
-                                        </span>
-                                      ))}
-                                    </div>
-                                  )
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Card Action Footer */}
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#182a44] mt-auto flex-wrap">
-                    {isNext ? (
-                      <span className="text-[10px] uppercase tracking-wider font-bold text-teal-300 flex items-center gap-1.5">
-                        <Sparkles className="w-3.5 h-3.5 text-teal-400 animate-spin" />
-                        <span>NEXT TARGET</span>
-                      </span>
-                    ) : isDone ? (
-                      <span className="text-[10px] uppercase tracking-wider text-teal-400 font-bold flex items-center gap-1.5">
-                        <Check className="w-3.5 h-3.5" />
-                        <span>COMPLETED</span>
-                      </span>
-                    ) : !isLoad && (wp.deliveredScu || 0) > 0 ? (
-                      <span className="text-[10px] uppercase tracking-wider text-amber-300 font-bold">
-                        PARTIALLY DELIVERED
-                      </span>
-                    ) : (
-                      <span className="text-[10px] uppercase tracking-wider text-slate-500">
-                        UPCOMING LEG
-                      </span>
-                    )}
-
-                    <div className="flex items-center gap-2 flex-wrap ml-auto">
-                      {!isLoad && !isDone && wp.hasMultiPickupSingleDelivery && onPartialDeliverLocation && (
-                        <button
-                          type="button"
-                          disabled={(wp.readyToDeliverScu || 0) <= 0}
-                          onClick={() => onPartialDeliverLocation(wp.location)}
-                          title={
-                            (wp.readyToDeliverScu || 0) > 0
-                              ? `Deliver ${wp.readyToDeliverScu} SCU currently collected in hold`
-                              : 'Mark at least one pickup location as collected first'
-                          }
-                          className={`px-2.5 py-1.5 rounded-lg text-xs font-bold font-mono transition-all ${
-                            (wp.readyToDeliverScu || 0) > 0
-                              ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/60 hover:border-amber-400 cursor-pointer shadow-[0_0_12px_rgba(245,158,11,0.18)]'
-                              : 'bg-[#0b1322] text-slate-500 border border-[#1a2942] cursor-not-allowed opacity-60'
-                          }`}
-                        >
-                          {(wp.readyToDeliverScu || 0) > 0
-                            ? `Partial Deliver (${wp.readyToDeliverScu} SCU)`
-                            : 'Partial Deliver'}
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (isCombined && onToggleLocationByName) {
-                            onToggleLocationByName(wp.location, isLoad ? 'pickup' : 'destination', !isDone);
-                          } else if (wp.stopId && onToggleLocationStop) {
-                            onToggleLocationStop(wp.contractId, wp.stopId);
-                          } else if (onToggleLocationByName) {
-                            onToggleLocationByName(wp.location, isLoad ? 'pickup' : 'destination', !isDone);
-                          }
-                        }}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold font-mono transition-all cursor-pointer shadow-sm ${
-                          isDone
-                            ? 'bg-[#142338] hover:bg-[#1c304d] text-slate-300 hover:text-white border border-slate-700'
-                            : 'bg-teal-500/20 hover:bg-teal-500/30 text-teal-300 border border-teal-500/50 hover:border-teal-400 shadow-[0_0_12px_rgba(56,217,185,0.2)]'
-                        }`}
-                      >
-                        {isDone
-                          ? isCombined
-                            ? 'Mark Pending (Undo)'
-                            : 'Mark Pending'
-                          : isCombined
-                          ? isLoad
-                            ? `Collect All (${wp.combinedCount})`
-                            : `Deliver All (${wp.combinedCount})`
-                          : isLoad
-                          ? 'Mark Collected'
-                          : 'Mark Delivered'}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        {/* Active Ship Contracts Manifest Drawer */}
-        {truckContracts.length > 0 && (
-          <div className="pt-3 border-t border-[#182740] space-y-2">
-            <div className="flex items-center justify-between text-xs font-mono text-slate-400">
-              <span className="font-bold text-slate-300">Active Ship Contracts Manifest ({truckContracts.length})</span>
-              <span className="text-amber-400 font-bold">Route Length: {totalRouteGm} GM</span>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
-              {truckContracts.map((c) => {
-                const cTotalSCU = c.payloads.reduce((sum, p) => sum + p.qtySCU, 0);
-                const cCounts = getSortedSizeCountEntries(
-                  c.containers && c.containers.length > 0
-                    ? getContainerCountsFromBoxes(c.containers)
-                    : getContainerSizeCounts(cTotalSCU, c.maxBox || 32)
-                );
-                return (
-                  <div
-                    key={c.id}
-                    className="p-2.5 rounded-xl bg-[#091120] border border-[#16253c] flex items-center justify-between gap-2 text-xs font-mono"
-                  >
-                    <div className="min-w-0 space-y-1">
-                      <div className="text-white font-bold truncate">{c.name}</div>
-                      <div className="text-[10px] text-teal-400">
-                        {cTotalSCU} SCU · {c.payout.toLocaleString()} aUEC
-                      </div>
-                      {cCounts.length > 0 && (
-                        <div className="flex items-center gap-1 flex-wrap">
-                          {cCounts.map(({ size, count }) => (
-                            <span
-                              key={size}
-                              className="text-[9px] px-1.5 py-0.2 rounded bg-[#0c182c] text-teal-200 border border-[#1b3052] tabular-nums"
-                            >
-                              {count} pcs × {size} SCU
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onRemoveFromTruck(c.id)}
-                      className="p-1.5 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10 cursor-pointer ml-2 shrink-0 transition-colors"
-                      title="Remove from ship"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-      </div>
 
       {/* Isolated Route Mission Timer Bottom HUD (Prevents 1s Starmap Re-renders) */}
       <RouteMissionTimer

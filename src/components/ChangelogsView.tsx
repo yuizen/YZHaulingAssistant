@@ -92,7 +92,7 @@ export const ChangelogsView: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap">
-          <div className="px-3 py-1.5 rounded-lg bg-[#09101d] border border-[#1a2b46] font-mono text-xs text-slate-300 flex items-center gap-2">
+          <div className="px-3 py-1.5 rounded-lg bg-[#191f26] border border-[#2c3540] font-mono text-xs text-slate-300 flex items-center gap-2">
             <Layers className="w-3.5 h-3.5 text-slate-400" />
             <span>
               <strong className="text-white">{CHANGELOG_RELEASES.length}</strong> Releases
@@ -100,7 +100,7 @@ export const ChangelogsView: React.FC = () => {
               <strong className="text-white">{totalEntriesCount}</strong> Updates
             </span>
           </div>
-          <div className="px-3 py-1.5 rounded-lg bg-teal-500/15 border border-teal-400/40 font-mono text-xs font-bold text-teal-300 flex items-center gap-1.5 shadow-[0_0_12px_rgba(45,212,191,0.15)]">
+          <div className="px-3 py-1.5 rounded-lg bg-teal-500/15 border border-teal-400/40 font-mono text-xs font-bold text-teal-300 flex items-center gap-1.5">
             <Tag className="w-3.5 h-3.5 text-teal-300" />
             <span>CURRENT {APP_VERSION.toUpperCase()}</span>
           </div>
@@ -108,7 +108,7 @@ export const ChangelogsView: React.FC = () => {
       </div>
 
       {/* Category Filter Bar */}
-      <div className="bg-[#09101d] border border-[#16253c] rounded-xl p-2 flex flex-wrap gap-1.5">
+      <div className="bg-[#191f26] border border-[#212831] rounded-xl p-2 flex flex-wrap gap-1.5">
         {FILTER_OPTIONS.map((option) => {
           const isActive = categoryFilter === option.id;
           return (
@@ -118,8 +118,8 @@ export const ChangelogsView: React.FC = () => {
               onClick={() => setCategoryFilter(option.id)}
               className={`px-3 py-1.5 rounded-lg font-mono text-[11px] font-bold tracking-wider transition-all cursor-pointer ${
                 isActive
-                  ? 'bg-[#38d9b9] text-[#06141a] shadow-[0_0_12px_rgba(56,217,185,0.25)]'
-                  : 'text-slate-400 hover:text-slate-100 hover:bg-[#101c31]'
+                  ? 'bg-[#d98a2b] text-[#12161b]'
+                  : 'text-slate-400 hover:text-slate-100 hover:bg-[#212831]'
               }`}
             >
               {option.label}
@@ -133,21 +133,21 @@ export const ChangelogsView: React.FC = () => {
         {filteredReleases.map((release) => (
           <section
             key={release.version}
-            className={`bg-[#09101d] rounded-2xl p-5 sm:p-6 border transition-colors shadow-lg ${
+            className={`bg-[#191f26] rounded-2xl p-5 sm:p-6 border transition-colors shadow-lg ${
               release.isLatest
-                ? 'border-teal-500/45 shadow-[0_0_24px_rgba(20,184,166,0.08)]'
-                : 'border-[#16253c]'
+                ? 'border-teal-500/45'
+                : 'border-[#212831]'
             }`}
           >
             {/* Release Header */}
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-[#14233a]">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-[#212831]">
               <div className="space-y-1.5">
                 <div className="flex items-center gap-2.5 flex-wrap">
                   <span
                     className={`px-2.5 py-1 rounded-lg font-mono text-xs font-black tracking-wider border ${
                       release.isLatest
                         ? 'bg-teal-500/20 text-teal-300 border-teal-400/40'
-                        : 'bg-[#0f1a2e] text-slate-200 border-[#223659]'
+                        : 'bg-[#212831] text-slate-200 border-[#3b4654]'
                     }`}
                   >
                     {release.version}
@@ -188,7 +188,7 @@ export const ChangelogsView: React.FC = () => {
                 return (
                   <div
                     key={`${release.version}-${idx}`}
-                    className="bg-[#070d18] border border-[#152339] rounded-xl p-3.5 sm:p-4 space-y-2"
+                    className="bg-[#151a20] border border-[#212831] rounded-xl p-3.5 sm:p-4 space-y-2"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span

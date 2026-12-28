@@ -4,8 +4,11 @@ import { formatAuec, formatDurationHMS, getManifestMetrics, calculateContainerBr
 import { LOCATIONS_LIST, getCargoElevatorType, getCargoElevatorLabel, getCargoElevatorTooltip, getStationOperationalInfo } from '../data/commoditiesData';
 import { getShipHaulingCapacity, getShipVaultCapacity, getShipManualOnlyCapacity } from '../data/shipsData';
 import { ContractCard } from './ContractCard';
-import { CalculatorGridPlanner } from './CalculatorGridPlanner';
 import { cleanBridgeTitle, doesBridgeMatchGameLogDraft, findSavedContractForBridge } from '../utils/contractFusion';
+
+const CalculatorGridPlanner = React.lazy(() =>
+  import('./CalculatorGridPlanner').then((m) => ({ default: m.CalculatorGridPlanner }))
+);
 import {
   Package,
   MapPin,
@@ -29,6 +32,7 @@ import {
   CheckCircle2,
   Radio,
   PlugZap,
+  MoreHorizontal,
 } from 'lucide-react';
 
 // Static telemetry precomputed once at module load
@@ -125,7 +129,27 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
   const [expandedLoc, setExpandedLoc] = useState<string | null>(null);
   const [isConfirmClearAllOpen, setIsConfirmClearAllOpen] = useState(false);
   const [backupNotice, setBackupNotice] = useState<{ ok: boolean; message: string } | null>(null);
+  const [openToolbarMenu, setOpenToolbarMenu] = useState<'sync' | 'more' | null>(null);
   const backupInputRef = React.useRef<HTMLInputElement>(null);
+  const toolbarMenusRef = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    if (!openToolbarMenu) return;
+    const handleOutside = (e: PointerEvent) => {
+      if (toolbarMenusRef.current && !toolbarMenusRef.current.contains(e.target as Node)) {
+        setOpenToolbarMenu(null);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenToolbarMenu(null);
+    };
+    document.addEventListener('pointerdown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('pointerdown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [openToolbarMenu]);
 
   // Calculator subtab state
   const [calcSCU, setCalcSCU] = useState<number>(281);
@@ -264,14 +288,14 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
       </div>
 
       {/* Unified mobiGlas Fleet Telemetry Strip (Clean, Spacious, Zero-Box Clutter) */}
-      <div className="bg-[#09101d] border border-[#16253c] rounded-2xl p-4 sm:p-5 shadow-lg">
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 divide-y lg:divide-y-0 lg:divide-x divide-[#16253c]">
+      <div className="bg-[#191f26] border border-[#212831] rounded-2xl p-4 sm:p-5 shadow-lg">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 divide-y lg:divide-y-0 lg:divide-x divide-[#212831]">
           {/* Active Payout */}
           <div className="space-y-1">
             <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
               Active Payout
             </span>
-            <div className="text-2xl font-mono font-bold text-[#f6b245] tabular-nums">
+            <div className="text-2xl font-mono font-bold text-[#d98a2b] tabular-nums">
               {formatAuec(metrics.activePayout)} <span className="text-xs font-normal text-amber-400/80">aUEC</span>
             </div>
             <div className="text-[11px] font-mono text-slate-500">
@@ -348,7 +372,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
       {/* Sub-Navigation Bar & Action Controls (Clean Segmented Toolbar) */}
       <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
         {/* Unified Segmented Rail */}
-        <div className="flex items-center gap-1 bg-[#09101d] border border-[#16253c] p-1 rounded-xl font-mono text-xs">
+        <div className="flex items-center gap-1 bg-[#191f26] border border-[#212831] p-1 rounded-xl font-mono text-xs">
           {(['contracts', 'locations', 'calculator', 'history'] as const).map((tab) => {
             const isActive = subTab === tab;
             const count = tab === 'contracts' ? activeContracts.length : tab === 'history' ? historyContracts.length : null;
@@ -358,8 +382,8 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                 onClick={() => setSubTab(tab)}
                 className={`px-3.5 py-1.5 rounded-lg font-bold tracking-wider uppercase transition-all cursor-pointer flex items-center gap-1.5 ${
                   isActive
-                    ? 'bg-[#14233c] text-white border border-[#22385b] shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-[#0c1626]'
+                    ? 'bg-[#212831] text-white border border-[#3b4654] shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200 hover:bg-[#191f26]'
                 }`}
               >
                 {tab === 'contracts' && <Package className="w-3.5 h-3.5 text-teal-400" />}
@@ -368,7 +392,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                 {tab === 'history' && <History className="w-3.5 h-3.5 text-teal-400" />}
                 <span>{tab}</span>
                 {count !== null && (
-                  <span className={`text-[10px] px-1.5 py-0.2 rounded font-mono ${isActive ? 'bg-[#0b1424] text-teal-300' : 'text-slate-500'}`}>
+                  <span className={`text-[10px] px-1.5 py-0.2 rounded font-mono ${isActive ? 'bg-[#191f26] text-teal-300' : 'text-slate-500'}`}>
                     {count}
                   </span>
                 )}
@@ -377,12 +401,38 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
           })}
         </div>
 
-        {/* Action Controls on Right */}
-        <div className="flex items-center gap-2">
+        {/* Action Controls on Right — Progressive Disclosure Toolbar */}
+        <div ref={toolbarMenusRef} className="flex items-center gap-2 relative">
+          {/* Hidden JSON import input shared by the More menu */}
+          {onImportBackup && (
+            <input
+              ref={backupInputRef}
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = () => {
+                  const result = onImportBackup(String(reader.result || ''));
+                  setBackupNotice({
+                    ok: result.ok,
+                    message: result.ok
+                      ? `Restored ${result.count ?? 0} contract(s) from backup.`
+                      : result.error || 'Import failed.',
+                  });
+                };
+                reader.readAsText(file);
+                e.target.value = '';
+              }}
+            />
+          )}
+
           {/* New Contract Button - Primary Action */}
           <button
             onClick={onOpenNewContractModal}
-            className="px-4 py-2 rounded-xl bg-teal-400 hover:bg-teal-300 text-[#05171a] font-mono font-bold text-xs tracking-wider flex items-center gap-1.5 transition-all shadow-md cursor-pointer"
+            className="px-4 py-2 rounded-xl bg-[#d98a2b] hover:bg-[#e59a3e] text-[#12161b] font-mono font-bold text-xs tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>ADD CONTRACT</span>
@@ -392,171 +442,228 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
           {(onPlotAllOnNavMap || onPlotOnNavMap) && (
             <button
               onClick={() => (onPlotAllOnNavMap ? onPlotAllOnNavMap() : onPlotOnNavMap?.())}
-              className="px-3.5 py-2 rounded-xl bg-[#0f1b2e] hover:bg-[#162740] text-purple-300 hover:text-purple-200 border border-purple-500/40 font-mono text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer"
+              className="px-3.5 py-2 rounded-xl bg-[#191f26] hover:bg-[#212831] text-[#e4e7eb] border border-[#2c3540] hover:border-[#3b4654] font-mono text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
               title="Add all active contracts to ship & optimize route on 3D starmap"
             >
-              <Compass className="w-3.5 h-3.5 text-purple-400" />
-              <span className="hidden sm:inline">PLOT ALL ON MAP</span>
-              <span className="sm:hidden">PLOT ALL</span>
+              <Compass className="w-3.5 h-3.5 text-[#5b9bd5]" />
+              <span className="hidden sm:inline">PLOT ON MAP</span>
+              <span className="sm:hidden">MAP</span>
             </button>
           )}
 
-          {/* Optional Game.log Live Sync Toggle */}
-          {onOpenGameLogModal && (
+          {/* Unified Optional Sync Dropdown (Game.log + Desktop Bridge) */}
+          {(onOpenGameLogModal || onOpenTelemetryBridgeModal) && (() => {
+            const bridgeConnected = telemetryBridgeState?.status === 'connected';
+            const bridgePending =
+              telemetryBridgeState?.status === 'reconnecting' ||
+              telemetryBridgeState?.status === 'connecting';
+            const logLive = gameLogTelemetry?.status === 'live';
+            const logSnapshot = gameLogTelemetry?.status === 'snapshot';
+            const syncLabel =
+              activeSyncMode === 'both'
+                ? 'Bridge + Log'
+                : bridgeConnected
+                ? 'Bridge LIVE'
+                : logLive
+                ? 'Log LIVE'
+                : logSnapshot
+                ? 'Snapshot'
+                : bridgePending
+                ? 'Bridge...'
+                : 'Sync';
+
+            return (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setOpenToolbarMenu((prev) => (prev === 'sync' ? null : 'sync'))}
+                  aria-expanded={openToolbarMenu === 'sync'}
+                  title="Optional live sync: Game.log or Desktop Telemetry Bridge"
+                  className={`px-3 py-2 rounded-xl border font-mono text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    activeSyncMode === 'both'
+                      ? 'bg-cyan-950/60 hover:bg-cyan-950/90 border-cyan-500/55 text-cyan-200'
+                      : bridgeConnected
+                      ? 'bg-teal-950/60 hover:bg-teal-950/90 border-teal-500/50 text-teal-300'
+                      : logLive
+                      ? 'bg-emerald-950/50 hover:bg-emerald-950/80 border-emerald-500/50 text-emerald-300'
+                      : logSnapshot
+                      ? 'bg-sky-950/50 hover:bg-sky-950/80 border-sky-500/40 text-sky-300'
+                      : bridgePending
+                      ? 'bg-amber-950/50 hover:bg-amber-950/80 border-amber-500/40 text-amber-300'
+                      : 'bg-[#191f26] hover:bg-[#212831] border-[#2c3540] text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Radio
+                    className={`w-3.5 h-3.5 ${
+                      activeSyncMode === 'both'
+                        ? 'text-cyan-300 animate-pulse'
+                        : bridgeConnected
+                        ? 'text-teal-400 animate-pulse'
+                        : logLive
+                        ? 'text-emerald-400 animate-pulse'
+                        : logSnapshot
+                        ? 'text-sky-400'
+                        : bridgePending
+                        ? 'text-amber-400 animate-pulse'
+                        : 'text-slate-400'
+                    }`}
+                  />
+                  <span className="hidden sm:inline">{syncLabel}</span>
+                  <ChevronDown className="w-3 h-3 opacity-70" />
+                </button>
+
+                {openToolbarMenu === 'sync' && (
+                  <div className="absolute right-0 mt-2 w-64 rounded-xl bg-[#191f26] border border-[#2c3540] shadow-2xl p-1.5 z-40 font-mono text-xs space-y-1">
+                    <div className="px-2.5 py-1 text-[10px] uppercase tracking-wider text-slate-500 font-semibold">
+                      Optional Live Sync
+                    </div>
+                    {onOpenGameLogModal && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenToolbarMenu(null);
+                          onOpenGameLogModal();
+                        }}
+                        className="w-full px-2.5 py-2 rounded-lg hover:bg-[#212831] text-left flex items-start gap-2.5 transition-colors cursor-pointer"
+                      >
+                        <Radio
+                          className={`w-4 h-4 mt-0.5 shrink-0 ${
+                            logLive ? 'text-emerald-400' : logSnapshot ? 'text-sky-400' : 'text-slate-400'
+                          }`}
+                        />
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-100 flex items-center gap-1.5">
+                            <span>Game.log Sync</span>
+                            {logLive && (
+                              <span className="text-[10px] text-emerald-400 font-bold">
+                                {gameLogTelemetry?.source === 'bridge' ? 'BRIDGE' : 'LIVE'}
+                              </span>
+                            )}
+                            {logSnapshot && <span className="text-[10px] text-sky-400 font-bold">SNAPSHOT</span>}
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            Auto-detect accepted contracts from Game.log
+                          </div>
+                        </div>
+                      </button>
+                    )}
+                    {onOpenTelemetryBridgeModal && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenToolbarMenu(null);
+                          onOpenTelemetryBridgeModal();
+                        }}
+                        className="w-full px-2.5 py-2 rounded-lg hover:bg-[#212831] text-left flex items-start gap-2.5 transition-colors cursor-pointer"
+                      >
+                        <PlugZap
+                          className={`w-4 h-4 mt-0.5 shrink-0 ${
+                            bridgeConnected ? 'text-cyan-300' : bridgePending ? 'text-amber-400' : 'text-slate-400'
+                          }`}
+                        />
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-100 flex items-center gap-1.5">
+                            <span>Telemetry Bridge</span>
+                            {bridgeConnected && <span className="text-[10px] text-cyan-300 font-bold">LIVE</span>}
+                            {bridgePending && <span className="text-[10px] text-amber-400 font-bold">RETRYING</span>}
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            {bridgeConnected &&
+                            telemetryBridgeState?.sessionUecDelta !== undefined &&
+                            telemetryBridgeState.sessionUecDelta !== 0
+                              ? `Session delta: ${telemetryBridgeState.sessionUecDelta >= 0 ? '+' : ''}${telemetryBridgeState.sessionUecDelta.toLocaleString()} aUEC`
+                              : 'Live ship, location & reward telemetry'}
+                          </div>
+                        </div>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* Compact More Menu (Ship, Export, Import, Clear All) */}
+          <div className="relative">
             <button
               type="button"
-              onClick={onOpenGameLogModal}
-              title={
-                gameLogTelemetry?.source === 'bridge'
-                  ? 'Receiving live Game.log chunks via Desktop Telemetry Bridge'
-                  : 'Optional Star Citizen Game.log live contract sync'
-              }
-              className={`px-3 py-2 rounded-xl border font-mono text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
-                gameLogTelemetry?.status === 'live'
-                  ? 'bg-emerald-950/50 hover:bg-emerald-950/80 border-emerald-500/50 text-emerald-300'
-                  : gameLogTelemetry?.status === 'snapshot'
-                  ? 'bg-sky-950/50 hover:bg-sky-950/80 border-sky-500/40 text-sky-300'
-                  : 'bg-[#0a1220] hover:bg-[#121f33] border-[#1a2b42] text-slate-300 hover:text-white'
-              }`}
+              onClick={() => setOpenToolbarMenu((prev) => (prev === 'more' ? null : 'more'))}
+              aria-expanded={openToolbarMenu === 'more'}
+              title="More manifest actions"
+              className="p-2 rounded-xl bg-[#191f26] hover:bg-[#212831] text-slate-300 hover:text-white border border-[#2c3540] transition-colors cursor-pointer"
             >
-              <Radio
-                className={`w-3.5 h-3.5 ${
-                  gameLogTelemetry?.status === 'live'
-                    ? 'text-emerald-400 animate-pulse'
-                    : gameLogTelemetry?.status === 'snapshot'
-                    ? 'text-sky-400'
-                    : 'text-slate-400'
-                }`}
-              />
-              <span className="hidden sm:inline">
-                {gameLogTelemetry?.status === 'live'
-                  ? gameLogTelemetry.source === 'bridge'
-                    ? 'Game.log (Bridge)'
-                    : 'Game.log LIVE'
-                  : gameLogTelemetry?.status === 'snapshot'
-                  ? 'Game.log SNAPSHOT'
-                  : 'Game.log'}
-              </span>
+              <MoreHorizontal className="w-4 h-4" />
             </button>
-          )}
 
-          {/* Optional 5.0 Desktop Telemetry Bridge Toggle */}
-          {onOpenTelemetryBridgeModal && (
-            <button
-              type="button"
-              onClick={onOpenTelemetryBridgeModal}
-              title={
-                activeSyncMode === 'both'
-                  ? 'Bridge telemetry + Game.log fused (priority: Bridge > Game.log > OCR > Manual)'
-                  : 'Optional Star Citizen 5.0 Desktop Telemetry Bridge'
-              }
-              className={`px-3 py-2 rounded-xl border font-mono text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
-                activeSyncMode === 'both'
-                  ? 'bg-cyan-950/60 hover:bg-cyan-950/90 border-cyan-500/55 text-cyan-200'
-                  : telemetryBridgeState?.status === 'connected'
-                  ? 'bg-teal-950/60 hover:bg-teal-950/90 border-teal-500/50 text-teal-300'
-                  : telemetryBridgeState?.status === 'reconnecting' || telemetryBridgeState?.status === 'connecting'
-                  ? 'bg-amber-950/50 hover:bg-amber-950/80 border-amber-500/40 text-amber-300'
-                  : 'bg-[#0a1220] hover:bg-[#121f33] border-[#1a2b42] text-slate-300 hover:text-white'
-              }`}
-            >
-              <PlugZap
-                className={`w-3.5 h-3.5 ${
-                  activeSyncMode === 'both'
-                    ? 'text-cyan-300'
-                    : telemetryBridgeState?.status === 'connected'
-                    ? 'text-teal-400'
-                    : telemetryBridgeState?.status === 'reconnecting' || telemetryBridgeState?.status === 'connecting'
-                    ? 'text-amber-400 animate-pulse'
-                    : 'text-slate-400'
-                }`}
-              />
-              <span className="hidden sm:inline">
-                {telemetryBridgeState?.status === 'connected'
-                  ? telemetryBridgeState.sessionUecDelta !== undefined && telemetryBridgeState.sessionUecDelta !== 0
-                    ? `${activeSyncMode === 'both' ? 'Bridge + Log' : 'Bridge'} (${telemetryBridgeState.sessionUecDelta >= 0 ? '+' : ''}${telemetryBridgeState.sessionUecDelta.toLocaleString()})`
-                    : activeSyncMode === 'both'
-                    ? 'Bridge + Log'
-                    : 'Bridge LIVE'
-                  : telemetryBridgeState?.status === 'reconnecting'
-                  ? 'Bridge...'
-                  : 'Bridge'}
-              </span>
-            </button>
-          )}
-
-          {/* Ship Jump */}
-          <button
-            onClick={onGoToTruckTab}
-            className="px-3 py-2 rounded-xl bg-[#0a1220] hover:bg-[#121f33] text-slate-300 hover:text-white border border-[#1a2b42] font-mono text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <Rocket className="w-3.5 h-3.5 text-teal-400" />
-            <span>Ship ({truckCount})</span>
-          </button>
-
-          {/* Export / Import JSON Backup */}
-          {(onExportBackup || onImportBackup) && (
-            <div className="flex items-center gap-1.5">
-              {onExportBackup && (
+            {openToolbarMenu === 'more' && (
+              <div className="absolute right-0 mt-2 w-56 rounded-xl bg-[#191f26] border border-[#2c3540] shadow-2xl p-1.5 z-40 font-mono text-xs space-y-1">
                 <button
                   type="button"
                   onClick={() => {
-                    onExportBackup();
-                    setBackupNotice({ ok: true, message: 'Exported JSON backup of contracts & custom ships.' });
+                    setOpenToolbarMenu(null);
+                    onGoToTruckTab();
                   }}
-                  title="Export JSON backup (contracts & custom ships)"
-                  className="p-2 rounded-xl bg-[#0a1220] hover:bg-[#121f33] text-slate-300 hover:text-teal-300 border border-[#1a2b42] transition-colors cursor-pointer"
+                  className="w-full px-2.5 py-2 rounded-lg hover:bg-[#212831] text-slate-200 hover:text-white text-left flex items-center justify-between gap-2 transition-colors cursor-pointer"
                 >
-                  <Download className="w-4 h-4" />
+                  <span className="flex items-center gap-2">
+                    <Rocket className="w-3.5 h-3.5 text-teal-400" />
+                    <span>Ship Loadout</span>
+                  </span>
+                  <span className="text-[10px] text-slate-400 tabular-nums">{truckCount} in ship</span>
                 </button>
-              )}
-              {onImportBackup && (
-                <>
-                  <input
-                    ref={backupInputRef}
-                    type="file"
-                    accept=".json,application/json"
-                    className="hidden"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (!file) return;
-                      const reader = new FileReader();
-                      reader.onload = () => {
-                        const result = onImportBackup(String(reader.result || ''));
-                        setBackupNotice({
-                          ok: result.ok,
-                          message: result.ok
-                            ? `Restored ${result.count ?? 0} contract(s) from backup.`
-                            : result.error || 'Import failed.',
-                        });
-                      };
-                      reader.readAsText(file);
-                      e.target.value = '';
-                    }}
-                  />
+
+                {(onExportBackup || onImportBackup) && (
+                  <div className="border-t border-[#212831] my-1" />
+                )}
+
+                {onExportBackup && (
                   <button
                     type="button"
-                    onClick={() => backupInputRef.current?.click()}
-                    title="Import JSON backup"
-                    className="p-2 rounded-xl bg-[#0a1220] hover:bg-[#121f33] text-slate-300 hover:text-teal-300 border border-[#1a2b42] transition-colors cursor-pointer"
+                    onClick={() => {
+                      setOpenToolbarMenu(null);
+                      onExportBackup();
+                      setBackupNotice({ ok: true, message: 'Exported JSON backup of contracts & custom ships.' });
+                    }}
+                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#212831] text-slate-200 hover:text-teal-300 text-left flex items-center gap-2 transition-colors cursor-pointer"
                   >
-                    <Upload className="w-4 h-4" />
+                    <Download className="w-3.5 h-3.5 text-slate-400" />
+                    <span>Export Backup</span>
                   </button>
-                </>
-              )}
-            </div>
-          )}
+                )}
 
-          {/* Reset / Clear All Contracts */}
-          {onClearAllContracts && activeContracts.length > 0 && (
-            <button
-              onClick={() => setIsConfirmClearAllOpen(true)}
-              title="Clear all active contracts"
-              className="p-2 rounded-xl bg-[#0a1220] hover:bg-red-950/40 text-slate-500 hover:text-red-400 border border-[#1a2b42] hover:border-red-900/40 transition-colors cursor-pointer"
-            >
-              <Trash2 className="w-4 h-4" />
-            </button>
-          )}
+                {onImportBackup && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenToolbarMenu(null);
+                      backupInputRef.current?.click();
+                    }}
+                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#212831] text-slate-200 hover:text-teal-300 text-left flex items-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5 text-slate-400" />
+                    <span>Import Backup</span>
+                  </button>
+                )}
+
+                {onClearAllContracts && activeContracts.length > 0 && (
+                  <>
+                    <div className="border-t border-[#212831] my-1" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenToolbarMenu(null);
+                        setIsConfirmClearAllOpen(true);
+                      }}
+                      className="w-full px-2.5 py-2 rounded-lg hover:bg-red-950/50 text-red-400 hover:text-red-300 text-left flex items-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Clear All Active</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -579,8 +686,8 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
         return (
           <div className={`px-4 py-3 rounded-2xl border shadow-lg font-mono text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
             hasBridgeTC
-              ? 'bg-[#081924] border-cyan-500/55'
-              : 'bg-[#091820] border-teal-500/50'
+              ? 'bg-[#191f26] border-cyan-500/55'
+              : 'bg-[#191f26] border-teal-500/50'
           }`}>
             <div className="space-y-0.5 min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
@@ -589,12 +696,12 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                   {hasBridgeTC ? 'Bridge + Game.log Contract Ready' : 'Contract Accepted in Game.log'}
                 </span>
                 {hasBridgeTC && liveTC?.giverName && (
-                  <span className="text-[10px] px-2 py-0.5 rounded bg-[#0c212c] border border-cyan-500/30 text-teal-200">
+                  <span className="text-[10px] px-2 py-0.5 rounded bg-[#191f26] border border-cyan-500/30 text-teal-200">
                     {liveTC.giverName}
                   </span>
                 )}
                 {pendingGameLogDrafts.length > 1 && (
-                  <span className="text-[10px] px-2 py-0.5 rounded bg-[#0c212c] border border-teal-500/30 text-teal-300">
+                  <span className="text-[10px] px-2 py-0.5 rounded bg-[#191f26] border border-teal-500/30 text-teal-300">
                     +{pendingGameLogDrafts.length - 1} more queued
                   </span>
                 )}
@@ -622,7 +729,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
               <button
                 type="button"
                 onClick={() => onAcceptGameLogDraft(latestDraft)}
-                className="px-3.5 py-1.5 rounded-xl bg-teal-400 hover:bg-teal-300 text-[#05171a] font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                className="px-3.5 py-1.5 rounded-xl bg-teal-400 hover:bg-teal-300 text-[#12161b] font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Add Contract</span>
@@ -631,7 +738,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onDismissGameLogDraft(latestDraft.missionId)}
-                  className="px-3 py-1.5 rounded-xl bg-[#0b1526] hover:bg-[#13223a] border border-[#1d3150] text-slate-300 hover:text-white text-xs transition-colors cursor-pointer"
+                  className="px-3 py-1.5 rounded-xl bg-[#191f26] hover:bg-[#212831] border border-[#2c3540] text-slate-300 hover:text-white text-xs transition-colors cursor-pointer"
                 >
                   Dismiss
                 </button>
@@ -680,7 +787,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
       {subTab === 'contracts' && (
         <div className="space-y-4">
           {activeContracts.length === 0 ? (
-            <div className="bg-[#0b1220] border border-[#1b2b45] rounded-2xl p-8 text-center space-y-3">
+            <div className="bg-[#191f26] border border-[#2c3540] rounded-2xl p-8 text-center space-y-3">
               <Package className="w-10 h-10 text-teal-400/60 mx-auto" />
               <h3 className="font-scifi text-lg font-bold text-white">No Active Hauling Contracts</h3>
               <p className="text-xs text-slate-400 font-mono max-w-md mx-auto">
@@ -688,7 +795,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
               </p>
               <button
                 onClick={onOpenNewContractModal}
-                className="px-4 py-2 rounded-xl bg-[#38d9b9] text-[#05171a] font-mono font-bold text-xs inline-flex items-center gap-1.5 shadow-[0_0_12px_rgba(56,217,185,0.35)]"
+                className="px-4 py-2 rounded-xl bg-[#d98a2b] text-[#12161b] font-mono font-bold text-xs inline-flex items-center gap-1.5"
               >
                 <Plus className="w-4 h-4" />
                 <span>ADD CONTRACT</span>
@@ -717,9 +824,9 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
       )}
 
       {subTab === 'locations' && (
-        <div className="bg-[#0b1220] border border-[#1b2b45] rounded-2xl p-5 sm:p-6 space-y-5 shadow-xl">
+        <div className="bg-[#191f26] border border-[#2c3540] rounded-2xl p-5 sm:p-6 space-y-5 shadow-xl">
           {/* Header */}
-          <div className="pb-4 border-b border-[#182740]">
+          <div className="pb-4 border-b border-[#2c3540]">
             <div className="flex items-center gap-2 flex-wrap">
               <h3 className="font-scifi text-lg font-bold text-teal-400 tracking-wider flex items-center gap-2 uppercase">
                 <Compass className="w-5 h-5 text-teal-400" />
@@ -757,7 +864,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
             </div>
 
               {/* Clean Filter Rail */}
-              <div className="bg-[#08101d] border border-[#16233a] rounded-xl p-3.5 space-y-3">
+              <div className="bg-[#191f26] border border-[#212831] rounded-xl p-3.5 space-y-3">
                 {/* Top Row: Systems, Search, and View Mode Toggle */}
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                   {/* System Filter Pills */}
@@ -780,12 +887,12 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                           onClick={() => setVerseSystemFilter(sys)}
                           className={`px-3 py-1.5 rounded-lg border font-medium transition-all cursor-pointer flex items-center gap-1.5 ${
                             isActive
-                              ? 'bg-[#15253e] border-teal-500/50 text-teal-300 shadow-sm'
-                              : 'bg-[#060c16] border-[#162338] text-slate-400 hover:text-slate-200 hover:bg-[#0c1626]'
+                              ? 'bg-[#212831] border-teal-500/50 text-teal-300 shadow-sm'
+                              : 'bg-[#151a20] border-[#212831] text-slate-400 hover:text-slate-200 hover:bg-[#191f26]'
                           }`}
                         >
                           <span>{sys.toUpperCase()}</span>
-                          <span className={`text-[10px] px-1 py-0.2 rounded font-mono ${isActive ? 'bg-[#091522] text-teal-200' : 'text-slate-500'}`}>
+                          <span className={`text-[10px] px-1 py-0.2 rounded font-mono ${isActive ? 'bg-[#191f26] text-teal-200' : 'text-slate-500'}`}>
                             {count}
                           </span>
                         </button>
@@ -802,7 +909,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                         value={verseSearch}
                         onChange={(e) => setVerseSearch(e.target.value)}
                         placeholder="Filter by name, planet, faction..."
-                        className="w-full bg-[#050a14] border border-[#1a2942] focus:border-teal-500 rounded-lg pl-8 pr-7 py-1.5 text-xs text-white font-mono focus:outline-none placeholder:text-slate-500"
+                        className="w-full bg-[#151a20] border border-[#2c3540] focus:border-teal-500 rounded-lg pl-8 pr-7 py-1.5 text-xs text-white font-mono focus:outline-none placeholder:text-slate-500"
                       />
                       <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2 pointer-events-none" />
                       {verseSearch && (
@@ -817,14 +924,14 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                     </div>
 
                     {/* View Switcher: List vs Cards */}
-                    <div className="flex items-center gap-0.5 bg-[#050a14] p-0.5 rounded-lg border border-[#1a2942] shrink-0">
+                    <div className="flex items-center gap-0.5 bg-[#151a20] p-0.5 rounded-lg border border-[#2c3540] shrink-0">
                       <button
                         type="button"
                         onClick={() => setLocDisplayMode('list')}
                         title="Comfortable List View (Easy scanning)"
                         className={`p-1.5 rounded transition-all cursor-pointer ${
                           locDisplayMode === 'list'
-                            ? 'bg-[#15253e] text-teal-300 shadow-sm'
+                            ? 'bg-[#212831] text-teal-300 shadow-sm'
                             : 'text-slate-500 hover:text-slate-300'
                         }`}
                       >
@@ -836,7 +943,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                         title="Card Grid View"
                         className={`p-1.5 rounded transition-all cursor-pointer ${
                           locDisplayMode === 'cards'
-                            ? 'bg-[#15253e] text-teal-300 shadow-sm'
+                            ? 'bg-[#212831] text-teal-300 shadow-sm'
                             : 'text-slate-500 hover:text-slate-300'
                         }`}
                       >
@@ -847,7 +954,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                 </div>
 
                 {/* Bottom Row: Facility & Elevator Filters */}
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-[#121c2e] text-xs font-mono">
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-[#212831] text-xs font-mono">
                   {/* Facility Type Filter */}
                   <div className="flex items-center gap-1 flex-wrap">
                     <span className="text-[10px] text-slate-500 uppercase tracking-wider mr-1 font-semibold">Facility:</span>
@@ -867,8 +974,8 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                           onClick={() => setFacilityTypeFilter(item.id as typeof facilityTypeFilter)}
                           className={`px-2.5 py-1 rounded text-[11px] transition-all cursor-pointer ${
                             isActive
-                              ? 'bg-[#17263c] text-white font-medium border border-[#233857]'
-                              : 'text-slate-400 hover:text-slate-200 hover:bg-[#0c1626]'
+                              ? 'bg-[#212831] text-white font-medium border border-[#3b4654]'
+                              : 'text-slate-400 hover:text-slate-200 hover:bg-[#191f26]'
                           }`}
                         >
                           {item.label}
@@ -893,8 +1000,8 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                           onClick={() => setElevatorFilter(item.id as typeof elevatorFilter)}
                           className={`px-2.5 py-1 rounded text-[11px] font-medium transition-all cursor-pointer ${
                             isActive
-                              ? 'bg-[#17263c] text-teal-300 border border-teal-500/40'
-                              : 'text-slate-400 hover:text-slate-200 hover:bg-[#0c1626]'
+                              ? 'bg-[#212831] text-teal-300 border border-teal-500/40'
+                              : 'text-slate-400 hover:text-slate-200 hover:bg-[#191f26]'
                           }`}
                         >
                           {item.label}
@@ -944,7 +1051,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                     </div>
 
                     {filtered.length === 0 ? (
-                      <div className="p-12 text-center text-xs font-mono text-slate-400 bg-[#070d18] rounded-xl border border-[#162338] space-y-2">
+                      <div className="p-12 text-center text-xs font-mono text-slate-400 bg-[#151a20] rounded-xl border border-[#212831] space-y-2">
                         <Compass className="w-8 h-8 text-slate-600 mx-auto" />
                         <p className="text-slate-300 font-bold text-sm">No Star Citizen Locations Found</p>
                         <p className="text-[11px] text-slate-500 max-w-md mx-auto">
@@ -958,16 +1065,16 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                             setElevatorFilter('ALL');
                             setVerseSearch('');
                           }}
-                          className="mt-2 px-3.5 py-1.5 rounded-lg bg-[#14233c] text-teal-300 hover:text-white border border-[#22385b] cursor-pointer"
+                          className="mt-2 px-3.5 py-1.5 rounded-lg bg-[#212831] text-teal-300 hover:text-white border border-[#3b4654] cursor-pointer"
                         >
                           Clear All Filters
                         </button>
                       </div>
                     ) : locDisplayMode === 'list' ? (
                       /* Comfortable List View (Default: Clean & Easy to Scan) */
-                      <div className="bg-[#08101d] border border-[#16233a] rounded-xl overflow-hidden shadow-sm divide-y divide-[#121c2e]">
+                      <div className="bg-[#191f26] border border-[#212831] rounded-xl overflow-hidden shadow-sm divide-y divide-[#212831]">
                         {/* Table Header Row */}
-                        <div className="hidden lg:grid grid-cols-12 gap-3 px-4 py-2.5 bg-[#050a14] text-[10px] uppercase tracking-wider text-slate-500 font-mono font-semibold border-b border-[#142136]">
+                        <div className="hidden lg:grid grid-cols-12 gap-3 px-4 py-2.5 bg-[#151a20] text-[10px] uppercase tracking-wider text-slate-500 font-mono font-semibold border-b border-[#212831]">
                           <div className="col-span-3">Facility & Location</div>
                           <div className="col-span-2">Cargo Capability</div>
                           <div className="col-span-2">Hangars / Pads</div>
@@ -984,7 +1091,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                           const isExpanded = expandedLoc === `${loc.name}-${i}`;
 
                           return (
-                            <div key={`${loc.name}-${i}`} className="hover:bg-[#0c1626]/80 transition-colors">
+                            <div key={`${loc.name}-${i}`} className="hover:bg-[#191f26]/80 transition-colors">
                               {/* Main Row */}
                               <div
                                 onClick={() => setExpandedLoc(isExpanded ? null : `${loc.name}-${i}`)}
@@ -1069,7 +1176,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
 
                               {/* Expanded Drawer */}
                               {isExpanded && (
-                                <div className="px-4 py-3.5 bg-[#050a14] border-t border-[#121c2e] space-y-2.5 text-xs font-mono">
+                                <div className="px-4 py-3.5 bg-[#151a20] border-t border-[#212831] space-y-2.5 text-xs font-mono">
                                   {loc.description && (
                                     <p className="text-slate-300 leading-relaxed text-[11px] max-w-4xl">
                                       {loc.description}
@@ -1099,7 +1206,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                                       {info.services.map((svc, sIdx) => (
                                         <span
                                           key={sIdx}
-                                          className="text-[10px] px-2 py-0.5 rounded bg-[#0b1424] border border-[#16253c] text-slate-300"
+                                          className="text-[10px] px-2 py-0.5 rounded bg-[#191f26] border border-[#212831] text-slate-300"
                                         >
                                           {svc}
                                         </span>
@@ -1123,7 +1230,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                           return (
                             <div
                               key={`${loc.name}-${i}`}
-                              className="bg-[#08101d] border border-[#16233a] hover:border-slate-500/50 rounded-xl p-4 space-y-3 text-xs font-mono transition-all flex flex-col justify-between shadow-sm"
+                              className="bg-[#191f26] border border-[#212831] hover:border-slate-500/50 rounded-xl p-4 space-y-3 text-xs font-mono transition-all flex flex-col justify-between shadow-sm"
                             >
                               <div className="space-y-2.5">
                                 {/* Header */}
@@ -1163,7 +1270,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                                 </div>
 
                                 {/* Specifications */}
-                                <div className="space-y-1.5 pt-2 border-t border-[#121c2e] text-[11px]">
+                                <div className="space-y-1.5 pt-2 border-t border-[#212831] text-[11px]">
                                   <div className="flex justify-between gap-2">
                                     <span className="text-slate-500">Hangars:</span>
                                     <span className="text-slate-300 text-right truncate">{info.hangars}</span>
@@ -1185,14 +1292,14 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                                 </div>
 
                                 {loc.description && (
-                                  <p className="text-[11px] text-slate-400 line-clamp-2 pt-1 border-t border-[#121c2e] leading-relaxed">
+                                  <p className="text-[11px] text-slate-400 line-clamp-2 pt-1 border-t border-[#212831] leading-relaxed">
                                     {loc.description}
                                   </p>
                                 )}
                               </div>
 
                               {/* Footer */}
-                              <div className="pt-2 border-t border-[#121c2e] flex items-center justify-between text-[11px]">
+                              <div className="pt-2 border-t border-[#212831] flex items-center justify-between text-[11px]">
                                 <span className="text-slate-500 truncate" title={loc.faction}>
                                   {loc.faction || 'Independent'}
                                 </span>
@@ -1214,8 +1321,8 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
 
       {subTab === 'calculator' && (
         <div className="space-y-6">
-          <div className="bg-[#0b1220] border border-[#1b2b45] rounded-xl p-5 space-y-5">
-            <div className="flex items-center justify-between pb-2 border-b border-[#182740]">
+          <div className="bg-[#191f26] border border-[#2c3540] rounded-xl p-5 space-y-5">
+            <div className="flex items-center justify-between pb-2 border-b border-[#2c3540]">
               <div>
                 <h3 className="font-scifi text-base font-bold text-teal-400 tracking-wider flex items-center gap-2">
                   <Calculator className="w-4 h-4" />
@@ -1236,7 +1343,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                   type="number"
                   value={calcSCU}
                   onChange={(e) => setCalcSCU(Math.max(1, Number(e.target.value)))}
-                  className="w-full bg-[#070c16] border border-[#1d2d48] rounded-lg px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-teal-400"
+                  className="w-full bg-[#151a20] border border-[#2c3540] rounded-lg px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-teal-400"
                 />
               </div>
               <div>
@@ -1246,7 +1353,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                 <select
                   value={calcMaxBox}
                   onChange={(e) => setCalcMaxBox(Number(e.target.value))}
-                  className="w-full bg-[#070c16] border border-[#1d2d48] rounded-lg px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-teal-400"
+                  className="w-full bg-[#151a20] border border-[#2c3540] rounded-lg px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-teal-400"
                 >
                   <option value={32}>32 SCU (Large Hull Clamps / Heavy Bays)</option>
                   <option value={24}>24 SCU</option>
@@ -1260,7 +1367,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
             </div>
 
             {/* Container Breakdown Display */}
-            <div className="bg-[#080e1a] border border-[#182740] rounded-xl p-4 space-y-3">
+            <div className="bg-[#151a20] border border-[#2c3540] rounded-xl p-4 space-y-3">
               <div className="flex items-center justify-between text-xs font-mono text-slate-300">
                 <span>
                   Total Containers:{' '}
@@ -1275,7 +1382,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                 {calcBoxes.map((crate, idx) => (
                   <div
                     key={idx}
-                    className="min-w-6 h-6 px-1.5 rounded-md text-[11px] font-mono font-bold flex items-center justify-center bg-[#112429] text-[#38d9b9] border border-[#38d9b9]/40"
+                    className="min-w-6 h-6 px-1.5 rounded-md text-[11px] font-mono font-bold flex items-center justify-center bg-[#1c2630] text-[#d98a2b] border border-[#d98a2b]/40"
                   >
                     {crate.size}
                   </div>
@@ -1284,14 +1391,22 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
             </div>
           </div>
 
-          <CalculatorGridPlanner defaultShipId={selectedShip?.id} />
+          <React.Suspense
+            fallback={
+              <div className="p-6 text-center font-mono text-xs text-slate-400">
+                LOADING CALCULATOR...
+              </div>
+            }
+          >
+            <CalculatorGridPlanner defaultShipId={selectedShip?.id} />
+          </React.Suspense>
         </div>
       )}
 
       {subTab === 'history' && (
-        <div className="bg-[#0b1220] border border-[#1b2b45] rounded-xl p-5 space-y-5">
+        <div className="bg-[#191f26] border border-[#2c3540] rounded-xl p-5 space-y-5">
           {/* History Header & Action Controls */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#182740]">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#2c3540]">
             <div>
               <h3 className="font-scifi text-base font-bold text-teal-400 tracking-wider flex items-center gap-2">
                 <History className="w-4 h-4" />
@@ -1335,17 +1450,17 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
 
             return (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                <div className="bg-[#080e1b] border border-[#192a45] rounded-xl p-3.5">
+                <div className="bg-[#191f26] border border-[#2c3540] rounded-xl p-3.5">
                   <div className="text-[10px] uppercase font-mono tracking-wider text-slate-400">
                     TOTAL aUEC EARNED
                   </div>
-                  <div className="text-xl font-bold font-mono text-[#f6b245] tabular-nums mt-1">
+                  <div className="text-xl font-bold font-mono text-[#d98a2b] tabular-nums mt-1">
                     +{formatAuec(totalHistoryAuec)}
                   </div>
                   <div className="text-[10px] text-slate-400 font-mono">Gross session revenue</div>
                 </div>
 
-                <div className="bg-[#080e1b] border border-[#192a45] rounded-xl p-3.5">
+                <div className="bg-[#191f26] border border-[#2c3540] rounded-xl p-3.5">
                   <div className="text-[10px] uppercase font-mono tracking-wider text-slate-400">
                     CONTRACTS & BATCHES
                   </div>
@@ -1358,7 +1473,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                   <div className="text-[10px] text-slate-400 font-mono">Finalized deliveries</div>
                 </div>
 
-                <div className="bg-[#080e1b] border border-[#192a45] rounded-xl p-3.5">
+                <div className="bg-[#191f26] border border-[#2c3540] rounded-xl p-3.5">
                   <div className="text-[10px] uppercase font-mono tracking-wider text-slate-400">
                     TOTAL SCU DELIVERED
                   </div>
@@ -1368,7 +1483,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                   <div className="text-[10px] text-slate-400 font-mono">Freight volume moved</div>
                 </div>
 
-                <div className="bg-[#080e1b] border border-[#192a45] rounded-xl p-3.5">
+                <div className="bg-[#191f26] border border-[#2c3540] rounded-xl p-3.5">
                   <div className="text-[10px] uppercase font-mono tracking-wider text-slate-400">
                     AVG BATCH TIME
                   </div>
@@ -1382,7 +1497,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
           })()}
 
           {historyBatches.length === 0 ? (
-            <div className="p-8 text-center text-xs font-mono text-slate-400 bg-[#070d18] rounded-xl border border-[#17253b] space-y-1">
+            <div className="p-8 text-center text-xs font-mono text-slate-400 bg-[#151a20] rounded-xl border border-[#212831] space-y-1">
               <p className="text-slate-300 font-bold">No Completed Contracts in Session History</p>
               <p className="text-[11px] text-slate-500">
                 Complete and deliver all cargo on an active contract to record it here.
@@ -1401,10 +1516,10 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                 return (
                   <div
                     key={batch.batchKey}
-                    className="bg-[#080e1b] border border-[#1a2b46] rounded-xl overflow-hidden shadow-sm"
+                    className="bg-[#191f26] border border-[#2c3540] rounded-xl overflow-hidden shadow-sm"
                   >
                     {/* Batch Header */}
-                    <div className="px-4 py-2.5 bg-[#060b15] border-b border-[#142238] flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+                    <div className="px-4 py-2.5 bg-[#151a20] border-b border-[#212831] flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-teal-500/15 text-teal-300 border border-teal-500/30 font-bold text-[11px]">
                           <Layers className="w-3 h-3" />
@@ -1426,14 +1541,14 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                             {batch.durationSec !== undefined ? formatDurationHMS(batch.durationSec) : '—'}
                           </span>
                         </span>
-                        <span className="text-[#f6b245] font-bold text-sm tabular-nums">
+                        <span className="text-[#d98a2b] font-bold text-sm tabular-nums">
                           +{formatAuec(batch.totalPayout)} aUEC
                         </span>
                       </div>
                     </div>
 
                     {/* Batch Contracts List */}
-                    <div className="divide-y divide-[#121e32]">
+                    <div className="divide-y divide-[#212831]">
                       {batch.contracts.map((c) => {
                         const totalSCU = c.payloads.reduce((s, p) => s + p.qtySCU, 0);
                         const commodityName = c.payloads[0]?.commodity || 'Cargo';
@@ -1454,7 +1569,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                         return (
                           <div
                             key={c.id}
-                            className="flex flex-col sm:flex-row sm:items-center justify-between px-4 py-3 text-xs font-mono gap-3 hover:bg-[#0c1626]/60 transition-colors"
+                            className="flex flex-col sm:flex-row sm:items-center justify-between px-4 py-3 text-xs font-mono gap-3 hover:bg-[#191f26]/60 transition-colors"
                           >
                             <div className="space-y-0.5 min-w-0">
                               <div className="flex items-center gap-2 flex-wrap">
@@ -1470,7 +1585,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
 
                             <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
                               <span
-                                className="inline-flex items-center gap-1 text-[11px] text-slate-300 bg-[#0d1728] border border-[#1a2b44] px-2 py-1 rounded-lg tabular-nums"
+                                className="inline-flex items-center gap-1 text-[11px] text-slate-300 bg-[#191f26] border border-[#2c3540] px-2 py-1 rounded-lg tabular-nums"
                                 title="Time to complete contract"
                               >
                                 <Clock className="w-3 h-3 text-teal-400" />
@@ -1487,7 +1602,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => onUndoContract?.(c.id)}
-                                className="px-2.5 py-1.5 rounded-lg bg-[#142239] hover:bg-[#1a2f50] text-teal-300 border border-teal-500/40 hover:border-teal-400 flex items-center gap-1.5 font-bold transition-all cursor-pointer shadow-sm"
+                                className="px-2.5 py-1.5 rounded-lg bg-[#212831] hover:bg-[#2c3540] text-teal-300 border border-teal-500/40 hover:border-teal-400 flex items-center gap-1.5 font-bold transition-all cursor-pointer shadow-sm"
                                 title="Undo completion and move contract back to active"
                               >
                                 <RotateCcw className="w-3.5 h-3.5 text-teal-400" />
@@ -1507,7 +1622,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
       )}
 
       {/* WHAT IS YX HAULING ASSISTANT? Informational Section */}
-      <div className="bg-[#090f1d] border border-[#19273f] rounded-2xl p-6 space-y-4 text-xs font-mono text-slate-400 leading-relaxed shadow-lg">
+      <div className="bg-[#191f26] border border-[#2c3540] rounded-2xl p-6 space-y-4 text-xs font-mono text-slate-400 leading-relaxed shadow-lg">
         <h2 className="font-scifi text-base font-bold text-white tracking-wider uppercase flex items-center gap-2">
           <span>WHAT IS YX HAULING ASSISTANT?</span>
           <span className="text-[10px] text-teal-400 font-mono font-normal bg-teal-500/10 px-2 py-0.5 rounded border border-teal-500/30">
@@ -1519,7 +1634,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
         </p>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 pt-3">
-          <div className="bg-[#070c16] border border-[#14233a] rounded-xl p-3.5 space-y-1.5">
+          <div className="bg-[#151a20] border border-[#212831] rounded-xl p-3.5 space-y-1.5">
             <h4 className="font-bold text-teal-300 text-xs flex items-center gap-1.5">
               <Package className="w-3.5 h-3.5 text-teal-400" />
               <span>Cargo Hauling Missions</span>
@@ -1529,7 +1644,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
             </p>
           </div>
 
-          <div className="bg-[#070c16] border border-[#14233a] rounded-xl p-3.5 space-y-1.5">
+          <div className="bg-[#151a20] border border-[#212831] rounded-xl p-3.5 space-y-1.5">
             <h4 className="font-bold text-purple-300 text-xs flex items-center gap-1.5">
               <Compass className="w-3.5 h-3.5 text-purple-400" />
               <span>Route Optimizer & Nav Map</span>
@@ -1539,7 +1654,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
             </p>
           </div>
 
-          <div className="bg-[#070c16] border border-[#14233a] rounded-xl p-3.5 space-y-1.5">
+          <div className="bg-[#151a20] border border-[#212831] rounded-xl p-3.5 space-y-1.5">
             <h4 className="font-bold text-amber-300 text-xs flex items-center gap-1.5">
               <Rocket className="w-3.5 h-3.5 text-amber-400" />
               <span>Ship Bay Simulator</span>
@@ -1554,7 +1669,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
       {/* Confirmation Modal to Clear All Contracts */}
       {isConfirmClearAllOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
-          <div className="bg-[#0b1220] border border-red-500/50 rounded-2xl p-6 max-w-md w-full shadow-[0_0_30px_rgba(239,68,68,0.25)] space-y-4">
+          <div className="bg-[#191f26] border border-red-500/50 rounded-2xl p-6 max-w-md w-full space-y-4">
             <div className="flex items-center gap-3 text-red-400">
               <div className="p-2.5 rounded-xl bg-red-950/60 border border-red-800/60">
                 <AlertTriangle className="w-6 h-6 text-red-400" />
@@ -1575,7 +1690,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
               <button
                 type="button"
                 onClick={() => setIsConfirmClearAllOpen(false)}
-                className="px-4 py-2 rounded-xl bg-[#0f1a2e] hover:bg-[#162744] text-slate-300 border border-[#213554] text-xs font-mono font-bold transition-colors cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-[#212831] hover:bg-[#2c3540] text-slate-300 border border-[#3b4654] text-xs font-mono font-bold transition-colors cursor-pointer"
               >
                 CANCEL
               </button>
@@ -1585,7 +1700,7 @@ export const HaulingView: React.FC<HaulingViewProps> = ({
                   onClearAllContracts?.();
                   setIsConfirmClearAllOpen(false);
                 }}
-                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white font-mono text-xs font-bold transition-all shadow-[0_0_15px_rgba(239,68,68,0.4)] cursor-pointer flex items-center gap-1.5"
+                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white font-mono text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>CONFIRM CLEAR ALL</span>

@@ -9,7 +9,7 @@ import {
 } from '../utils/cargoMath';
 import { getCargoElevatorType, getCargoElevatorLabel, getCargoElevatorTooltip } from '../data/commoditiesData';
 import { getContractShortId } from '../utils/contractFusion';
-import { Rocket, Edit3, Trash2, CheckCircle2, RotateCcw, Check, Compass, Box } from 'lucide-react';
+import { Rocket, Edit3, Trash2, CheckCircle2, RotateCcw, Compass, Box, ChevronDown, ChevronUp } from 'lucide-react';
 
 interface ContractCardProps {
   contract: HaulingContract;
@@ -36,6 +36,7 @@ export const ContractCard: React.FC<ContractCardProps> = React.memo(({
   onEdit,
   onDelete,
 }) => {
+  const [showCrates, setShowCrates] = React.useState(false);
   const totalSCU = contract.payloads.reduce((sum, p) => sum + p.qtySCU, 0);
   const auecPerSCU = totalSCU > 0 ? Math.round(contract.payout / totalSCU) : 0;
 
@@ -83,16 +84,16 @@ export const ContractCard: React.FC<ContractCardProps> = React.memo(({
   );
 
   return (
-    <div className="bg-[#09101d] border border-[#16253c] hover:border-[#1e3455] rounded-2xl p-5 md:p-6 transition-all duration-200 shadow-lg space-y-5">
+    <div className="bg-[#191f26] border border-[#212831] hover:border-[#3b4654] rounded-2xl p-5 md:p-6 transition-all duration-200 shadow-lg space-y-5">
       {/* 1. Header: Title, Payout, and Utility Controls */}
-      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-4 border-b border-[#14233a]">
+      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-4 border-b border-[#212831]">
         <div className="space-y-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
             <h3 className="font-scifi text-lg font-bold text-white tracking-wide flex items-center gap-2 flex-wrap">
               <span>{contract.name}</span>
               <span
                 title={`Contract ID: ${contract.telemetryContractId || contract.gameLogMissionId || contract.id}`}
-                className="text-[10px] font-mono font-semibold text-slate-400 bg-[#0d192b] border border-[#1d3252] px-1.5 py-0.5 rounded tracking-wider"
+                className="text-[10px] font-mono font-semibold text-slate-400 bg-[#191f26] border border-[#2c3540] px-1.5 py-0.5 rounded tracking-wider"
               >
                 #{getContractShortId(contract)}
               </span>
@@ -148,7 +149,7 @@ export const ContractCard: React.FC<ContractCardProps> = React.memo(({
               {contractSizeCounts.map(({ size, count }) => (
                 <span
                   key={size}
-                  className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-[#0c1627] text-teal-200 border border-[#1d3150] tabular-nums"
+                  className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-[#191f26] text-teal-200 border border-[#2c3540] tabular-nums"
                 >
                   {count} pcs × {size} SCU
                 </span>
@@ -160,7 +161,7 @@ export const ContractCard: React.FC<ContractCardProps> = React.memo(({
         {/* Payout & Quiet Top-Right Utility Actions */}
         <div className="flex items-center sm:items-end justify-between sm:justify-start gap-4 shrink-0">
           <div className="text-left sm:text-right">
-            <div className="text-2xl font-bold font-mono text-[#f6b245] tabular-nums tracking-tight">
+            <div className="text-2xl font-bold font-mono text-[#d98a2b] tabular-nums tracking-tight">
               {formatAuec(contract.payout)} <span className="text-xs font-normal text-amber-400/80">aUEC</span>
             </div>
             <div className="text-[10px] uppercase font-mono text-slate-500 tracking-wider">
@@ -168,18 +169,18 @@ export const ContractCard: React.FC<ContractCardProps> = React.memo(({
             </div>
           </div>
 
-          <div className="flex items-center gap-1 bg-[#060b14] border border-[#14233a] rounded-xl p-1 shrink-0">
+          <div className="flex items-center gap-1 bg-[#151a20] border border-[#212831] rounded-xl p-1 shrink-0">
             <button
               onClick={() => onResetBoxes(contract.id)}
               title="Reset Cargo & SCU Crates"
-              className="p-1.5 rounded-lg text-slate-400 hover:text-amber-300 hover:bg-[#101b2c] transition-colors cursor-pointer"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-amber-300 hover:bg-[#212831] transition-colors cursor-pointer"
             >
               <RotateCcw className="w-4 h-4" />
             </button>
             <button
               onClick={() => onEdit(contract)}
               title="Edit Contract Parameters"
-              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#101b2c] transition-colors cursor-pointer"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#212831] transition-colors cursor-pointer"
             >
               <Edit3 className="w-4 h-4" />
             </button>
@@ -218,8 +219,8 @@ export const ContractCard: React.FC<ContractCardProps> = React.memo(({
                 onClick={() => onToggleLocationStop && onToggleLocationStop(contract.id, p.id)}
                 className={`p-3 rounded-xl border text-left font-mono transition-all cursor-pointer flex flex-col justify-between gap-2.5 ${
                   isDoneStop
-                    ? 'bg-[#092222] border-teal-500/60 text-teal-200 shadow-sm'
-                    : 'bg-[#070d18] border-[#16253c] hover:border-teal-500/40 text-slate-300'
+                    ? 'bg-[#1c2630] border-teal-500/60 text-teal-200 shadow-sm'
+                    : 'bg-[#151a20] border-[#212831] hover:border-teal-500/40 text-slate-300'
                 }`}
                 title="Click to toggle pickup completion"
               >
@@ -228,7 +229,7 @@ export const ContractCard: React.FC<ContractCardProps> = React.memo(({
                     <span
                       className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 ${
                         isDoneStop
-                          ? 'bg-teal-400 text-[#05171a]'
+                          ? 'bg-teal-400 text-[#12161b]'
                           : 'border border-teal-500/50 text-teal-300'
                       }`}
                     >
@@ -293,10 +294,10 @@ export const ContractCard: React.FC<ContractCardProps> = React.memo(({
                 onClick={() => onToggleLocationStop && onToggleLocationStop(contract.id, d.id)}
                 className={`p-3 rounded-xl border text-left font-mono transition-all cursor-pointer flex flex-col justify-between gap-2.5 ${
                   isDoneStop
-                    ? 'bg-[#1c142e] border-purple-500/60 text-purple-200 shadow-sm'
+                    ? 'bg-[#2a2117] border-purple-500/60 text-purple-200 shadow-sm'
                     : isPartialStop
-                    ? 'bg-[#1b150b] border-amber-500/60 text-amber-200 shadow-sm'
-                    : 'bg-[#070d18] border-[#16253c] hover:border-purple-500/40 text-slate-300'
+                    ? 'bg-[#261d12] border-amber-500/60 text-amber-200 shadow-sm'
+                    : 'bg-[#151a20] border-[#212831] hover:border-purple-500/40 text-slate-300'
                 }`}
                 title="Click to toggle delivery completion"
               >
@@ -305,9 +306,9 @@ export const ContractCard: React.FC<ContractCardProps> = React.memo(({
                     <span
                       className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 ${
                         isDoneStop
-                          ? 'bg-purple-400 text-[#090b14]'
+                          ? 'bg-purple-400 text-[#12161b]'
                           : isPartialStop
-                          ? 'bg-amber-400 text-[#090b14]'
+                          ? 'bg-amber-400 text-[#12161b]'
                           : 'border border-purple-500/50 text-purple-300'
                       }`}
                     >
@@ -430,26 +431,39 @@ export const ContractCard: React.FC<ContractCardProps> = React.memo(({
         )}
 
         {/* Quiet Hairline Progress Bar */}
-        <div className="w-full bg-[#060b14] h-1.5 rounded-full overflow-hidden border border-[#14233a]">
+        <div className="w-full bg-[#151a20] h-1.5 rounded-full overflow-hidden border border-[#212831]">
           <div
             className={`h-full transition-all duration-300 ${
-              isDone
-                ? 'bg-teal-400'
-                : 'bg-gradient-to-r from-teal-400 to-purple-400'
+              isDone ? 'bg-[#3ba878]' : 'bg-[#5b9bd5]'
             }`}
             style={{ width: `${progressPercent}%` }}
           />
         </div>
       </div>
 
-      {/* 3. Spacious Cargo Grid: Comfortable 32px Touch Targets with Direct Actions */}
+      {/* 3. Collapsible Crate Checklist (collapsed by default to keep cards clean) */}
       <div className="space-y-2 pt-1">
-        <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
-          <span>
-            Cargo Hold: <strong className="text-white font-bold">{collectedCount}</strong>/{totalBoxes} crates loaded · tap crates or station above
-          </span>
+        <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
+          <button
+            type="button"
+            onClick={() => setShowCrates((prev) => !prev)}
+            aria-expanded={showCrates}
+            className="flex items-center gap-1.5 hover:text-slate-200 transition-colors cursor-pointer"
+          >
+            {showCrates ? (
+              <ChevronUp className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+            )}
+            <span>
+              Crate Checklist: <strong className="text-white font-bold tabular-nums">{collectedCount}/{totalBoxes}</strong> loaded
+            </span>
+            <span className="text-[10px] text-teal-400/90 hidden sm:inline">
+              {showCrates ? 'Hide' : 'Show crates'}
+            </span>
+          </button>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             {collectedCount > 0 ? (
               <button
                 type="button"
@@ -470,30 +484,32 @@ export const ContractCard: React.FC<ContractCardProps> = React.memo(({
           </div>
         </div>
 
-        {/* Visual Crate Grid (Touch-friendly 30px tiles with comfortable spacing) */}
-        <div className="flex flex-wrap gap-2 max-h-44 overflow-y-auto pr-1">
-          {contract.containers.map((crate: ContainerBox) => {
-            const isChecked = crate.collected;
-            return (
-              <button
-                key={crate.id}
-                onClick={() => onToggleBox(contract.id, crate.id)}
-                title={`SCU Crate: ${crate.size} SCU (${isChecked ? 'Loaded in hold' : 'Pending loading'})`}
-                className={`min-w-8 h-8 px-2 rounded-lg text-xs font-mono font-bold flex items-center justify-center transition-all cursor-pointer ${
-                  isChecked
-                    ? 'bg-teal-500/25 text-teal-200 border border-teal-500/60 hover:bg-teal-500/35'
-                    : 'bg-[#060b14] border border-[#16253c] text-slate-400 hover:border-slate-500 hover:text-white'
-                }`}
-              >
-                {crate.size}
-              </button>
-            );
-          })}
-        </div>
+        {/* Visual Crate Grid (rendered only when expanded) */}
+        {showCrates && (
+          <div className="flex flex-wrap gap-2 max-h-44 overflow-y-auto pr-1 pt-0.5">
+            {contract.containers.map((crate: ContainerBox) => {
+              const isChecked = crate.collected;
+              return (
+                <button
+                  key={crate.id}
+                  onClick={() => onToggleBox(contract.id, crate.id)}
+                  title={`SCU Crate: ${crate.size} SCU (${isChecked ? 'Loaded in hold' : 'Pending loading'})`}
+                  className={`min-w-8 h-8 px-2 rounded-lg text-xs font-mono font-bold flex items-center justify-center transition-all cursor-pointer ${
+                    isChecked
+                      ? 'bg-teal-500/25 text-teal-200 border border-teal-500/60 hover:bg-teal-500/35'
+                      : 'bg-[#151a20] border border-[#212831] text-slate-400 hover:border-slate-500 hover:text-white'
+                  }`}
+                >
+                  {crate.size}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* 4. Action Footer: 2 Clean Primary Controls (No Clutter) */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#14233a]">
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#212831]">
         <div className="flex items-center gap-2 text-xs font-mono text-slate-400">
           {isDone ? (
             <span className="text-emerald-400 font-semibold flex items-center gap-1.5">
@@ -523,7 +539,7 @@ export const ContractCard: React.FC<ContractCardProps> = React.memo(({
             className={`px-4 py-2 rounded-xl text-xs font-mono font-bold flex items-center gap-2 transition-all cursor-pointer ${
               contract.inTruck
                 ? 'bg-teal-500/20 text-teal-300 border border-teal-500/50 hover:bg-teal-500/30'
-                : 'bg-[#0e1728] text-slate-300 hover:text-white hover:bg-[#14223a] border border-[#1d2f4d]'
+                : 'bg-[#191f26] text-slate-300 hover:text-white hover:bg-[#212831] border border-[#2c3540]'
             }`}
           >
             <Rocket className="w-4 h-4 text-teal-400" />
@@ -539,7 +555,7 @@ export const ContractCard: React.FC<ContractCardProps> = React.memo(({
                 }
                 onPlotOnNavMap(contract);
               }}
-              className="px-4 py-2 rounded-xl text-xs font-mono font-bold bg-[#141b30] hover:bg-[#1a233e] text-purple-200 hover:text-white border border-purple-500/40 flex items-center gap-2 transition-all cursor-pointer"
+              className="px-4 py-2 rounded-xl text-xs font-mono font-bold bg-[#212831] hover:bg-[#29323d] text-purple-200 hover:text-white border border-purple-500/40 flex items-center gap-2 transition-all cursor-pointer"
               title="Optimize route on 3D starmap"
             >
               <Compass className="w-4 h-4 text-purple-400" />
@@ -550,7 +566,7 @@ export const ContractCard: React.FC<ContractCardProps> = React.memo(({
           {isDone && contract.status !== 'completed' && onCompleteContract && (
             <button
               onClick={() => onCompleteContract(contract.id)}
-              className="px-4 py-2 rounded-xl text-xs font-mono font-bold bg-emerald-500 hover:bg-emerald-400 text-[#051a14] border border-emerald-300/60 flex items-center gap-2 transition-all cursor-pointer shadow-lg shadow-emerald-500/20"
+              className="px-4 py-2 rounded-xl text-xs font-mono font-bold bg-emerald-500 hover:bg-emerald-400 text-[#15251f] border border-emerald-300/60 flex items-center gap-2 transition-all cursor-pointer shadow-lg shadow-emerald-500/20"
               title="Finalize contract, move to History, and clear from Ship & Nav Map"
             >
               <CheckCircle2 className="w-4 h-4" />

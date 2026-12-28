@@ -17,12 +17,195 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: 'v1.9.32',
+    date: 'Release 1.9.32',
+    title: 'Argo Industrial Slate Theme (Eye-Friendly Redesign)',
+    summary:
+      'Replaced the deep navy and glowing teal/purple palette with Option A: Argo Industrial Slate—layered matte slate surfaces, hairline steel borders, warm Argo Amber accents, Instrument Blue pickup/route markers, Caution Orange overflow warnings, and muted nominal green states. Rollback checkpoint: v1.9.31.',
+    isLatest: true,
+    entries: [
+      {
+        category: 'ui',
+        title: 'Semantic Argo Industrial Slate Design System',
+        description:
+          'Added calibrated CSS tokens and Tailwind v4 @theme scales in src/index.css modeled after Linear and IBM Carbon g100 layering (#12161B canvas, #191F26 surface, #212831 hover, #2C3540 borders, #E4E7EB off-white text, #94A0AC secondary text).',
+      },
+      {
+        category: 'ui',
+        title: 'Flat Matte Surfaces & Zero Neon Glow Across All Views and Modals',
+        description:
+          'Unified 229 legacy navy hex codes into 31 harmonized slate tokens, stripped glowing box-shadows and flashy gradient bars, switched the active sidebar item to a subtle left-rail amber indicator, and set ADD CONTRACT / primary modal CTAs to crisp Argo Amber.',
+      },
+      {
+        category: 'improvement',
+        title: 'Color-Blind-Friendly Semantic States',
+        description:
+          'Standardized Pickup/Route accents to Instrument Blue (#5B9BD5), Delivery/Primary CTA to Argo Amber (#D98A2B), Loaded/Completed to Muted Nominal Green (#3BA878), and Overflow/Warnings to Caution Orange (#E06D32).',
+      },
+    ],
+  },
+  {
+    version: 'v1.9.31',
+    date: 'Release 1.9.31',
+    title: 'Updated Guide, Feature Showcase & App Description',
+    summary:
+      'Refreshed the Guide tab, metadata.json, and index.html descriptions with plain-English copy highlighting private local OCR, optional live sync, multi-contract routing, cargo fit alerts, and the drag-and-drop bay simulator.',
+    entries: [
+      {
+        category: 'ui',
+        title: 'User-Friendly Guide & Unique Features Section',
+        description:
+          'Added a What Makes It Unique grid, aligned all 6 quick-start steps with the latest UI labels (Sync menu, More menu, Grouped Hubs / Shortest / Indoor → Outdoor, collapsible Crate Checklist & 3D Starmap), and added a quick beginner FAQ.',
+      },
+      {
+        category: 'improvement',
+        title: 'Synced App Descriptions',
+        description:
+          'Updated metadata.json and index.html meta/OpenGraph descriptions to accurately reflect YX Hauling Assistant features.',
+      },
+    ],
+  },
+  {
+    version: 'v1.9.30',
+    date: 'Release 1.9.30',
+    title: 'Move Collapsible Crate Breakdown Above Waypoints & Always Show Fit Alert',
+    summary:
+      'Moved the collapsible Crate Breakdown & Grid Fit card above Route Waypoints on the Nav Map tab and kept the Off-Grid Warning Banner visible even when the 7-tile crate grid is collapsed.',
+    entries: [
+      {
+        category: 'ui',
+        title: 'Always-Visible Cargo Fit Warning Above Route',
+        description:
+          'Placed Crate Breakdown & Grid Fit directly beneath the Nav Map header (still collapsed by default) and hoisted the Off-Grid Warning Banner outside the collapse toggle so overflow alerts are immediately visible before flying.',
+      },
+    ],
+  },
+  {
+    version: 'v1.9.29',
+    date: 'Release 1.9.29',
+    title: 'Clearer Map & Ship Tabs: Waypoints First, Collapsible Starmap & Grid Limits',
+    summary:
+      'Made Nav Map and Ship immediately readable for new users: waypoints now appear first, both the Crate Breakdown & Grid Fit panel and the Interactive 3D Starmap are collapsible below (hidden by default), Ship removes duplicate capacity counters, and labels use plain English.',
+    entries: [
+      {
+        category: 'ui',
+        title: 'Waypoints First & Collapsible Interactive 3D Starmap',
+        description:
+          'Moved Route Waypoints to the top of the Map tab with inline Stanton/Pyro/Nyx switchers, and relocated the heavy Interactive 3D Starmap below behind a collapsed toggle bar showing system, route Gm, and stop count.',
+      },
+      {
+        category: 'ui',
+        title: 'Plain-English Controls & Single Start Location Button',
+        description:
+          'Merged duplicate Ship Location and /showlocation triggers into one Start Location button, renamed route modes to Grouped Hubs / Shortest / Indoor → Outdoor with dynamic descriptions, and updated the map legend to Pickup / Delivery / Next Stop.',
+      },
+      {
+        category: 'improvement',
+        title: 'Streamlined Ship Tab & Collapsible Grid Limits',
+        description:
+          'Removed the redundant capacity KPI box (keeping one clear Cargo Load bar), replaced +M/+V jargon with Manual-only and Secure Vault tooltips, collapsed the 7-tile crate breakdown by default, and added a friendly empty state plus drag-and-drop tip.',
+      },
+      {
+        category: 'improvement',
+        title: 'Rollback Checkpoint (Baseline: v1.9.28)',
+        description:
+          'To revert this pass back to v1.9.28 behavior, roll back: src/components/NavMap.tsx and src/components/ShipView.tsx.',
+      },
+    ],
+  },
+  {
+    version: 'v1.9.28',
+    date: 'Release 1.9.28',
+    title: 'Simpler First-Run UI, Consolidated Toolbar & Collapsible Crates',
+    summary:
+      'Streamlined the hauling workspace for new users without removing any features: no automatic Game.log popup on first visit, consolidated 8 toolbar buttons into 4 (Add Contract, Plot on Map, Sync menu, More menu), and collapsed individual crate tiles by default.',
+    entries: [
+      {
+        category: 'ui',
+        title: 'No Blocking First-Run Sync Modal',
+        description:
+          'New users now land directly on the hauling manifest instead of seeing the Game.log sync dialog immediately; Game.log and Desktop Bridge remain one click away under the Sync menu.',
+      },
+      {
+        category: 'ui',
+        title: 'Consolidated Hauling Toolbar',
+        description:
+          'Grouped Game.log Sync and Desktop Telemetry Bridge under a unified Sync popover (preserving live status badges and session aUEC delta) and moved Ship Loadout, Export/Import Backup, and Clear All Active into a compact More menu.',
+      },
+      {
+        category: 'improvement',
+        title: 'Collapsible Crate Checklist on Contract Cards',
+        description:
+          'Collapsed the individual SCU crate tile grid by default behind a summary toggle showing loaded/total count, keeping Collect All / Reset Crates immediately accessible while reducing scroll height and DOM nodes.',
+      },
+      {
+        category: 'improvement',
+        title: 'Rollback Checkpoint (Baseline: v1.9.27)',
+        description:
+          'To revert this UI pass back to v1.9.27 behavior, roll back: src/App.tsx, src/components/HaulingView.tsx, and src/components/ContractCard.tsx.',
+      },
+    ],
+  },
+  {
+    version: 'v1.9.27',
+    date: 'Release 1.9.27',
+    title: 'Performance Pass: OCR Memory Cleanup, Render Dedupe & Lazy Calculator',
+    summary:
+      'Lowered RAM, CPU, and initial load overhead by auto-terminating the idle Tesseract OCR worker, deduplicating unchanged 1–2 Hz telemetry bridge frames, pausing hidden-tab Game.log polling, lazy-loading CalculatorGridPlanner, and dropping backdrop-blur over the NavMap canvas. Rollback checkpoint baseline: v1.9.26.',
+    entries: [
+      {
+        category: 'performance',
+        title: 'Auto-Terminate Idle OCR Worker',
+        description:
+          'Added a 45s idle cleanup timer in tesseractOcr.ts and terminated the WASM worker when NewContractModal closes after running a scan, releasing ~80–150 MB of RAM without preloading the OCR chunk on modal open.',
+      },
+      {
+        category: 'performance',
+        title: 'Deduplicate Unchanged Telemetry Bridge Frames',
+        description:
+          'Moved lastMessageAt to a ref and returned previous state unchanged when gameLog frames or 1–2 Hz telemetry snapshots carry identical rendered fields, eliminating idle App/HaulingView re-renders.',
+      },
+      {
+        category: 'performance',
+        title: 'Lazy-Load Calculator Grid & Pause Hidden Log Polling',
+        description:
+          'Split CalculatorGridPlanner behind React.lazy/Suspense out of the main bundle, paused Game.log polling while document.hidden is true (with instant catch-up on tab focus), and removed backdrop-blur-md from the NavMap node inspector.',
+      },
+      {
+        category: 'improvement',
+        title: 'Rollback Checkpoint (Baseline: v1.9.26)',
+        description:
+          'To revert this performance pass quickly (no .git history in workspace), roll back these 6 files to v1.9.26 behavior: src/utils/tesseractOcr.ts, src/components/NewContractModal.tsx, src/hooks/useTelemetryBridge.ts, src/hooks/useGameLogSync.ts, src/components/HaulingView.tsx, and src/components/NavMap.tsx. Pre-change dist/assets/index-*.js baseline: 215K.',
+      },
+    ],
+  },
+  {
+    version: 'v1.9.26',
+    date: 'Release 1.9.26',
+    title: 'Remove Quantum Travel HUD & Fix Stanton Gateway (Pyro) Coordinates',
+    summary:
+      'Removed the global Quantum Travel countdown HUD bar and updated Stanton Gateway (Pyro) from rough estimated coordinates (36.7 Gm) to exact system coordinates (53.06 Gm) so Ruin Station ↔ Stanton Gateway computes ~82.7 Gm instead of ~48.4 Gm.',
+    entries: [
+      {
+        category: 'fix',
+        title: 'Accurate Stanton Gateway (Pyro) Position',
+        description:
+          'Replaced the placeholder realGm: 36.7 / angle: 3.10 estimate on stanton_gateway_pyro with exact coordinates (realGm: 53.06, angle: 0.871) matching the in-game ~82.7 Gm jump to Ruin Station.',
+      },
+      {
+        category: 'ui',
+        title: 'Removed Quantum Travel Countdown HUD',
+        description:
+          'Removed the global QuantumTravelHud banner and interpolation helper to keep the interface clean.',
+      },
+    ],
+  },
+  {
     version: 'v1.9.25',
     date: 'Release 1.9.25',
     title: 'Live Quantum Travel Countdown & Decreasing Distance HUD',
     summary:
       'Added a global Quantum Travel HUD bar with smooth 10 Hz ETA countdown (MM:SS), auto-scaling decreasing distance (Gm → Mm → km), derived speed (% c), and a leg progress bar across all tabs.',
-    isLatest: true,
     entries: [
       {
         category: 'feature',

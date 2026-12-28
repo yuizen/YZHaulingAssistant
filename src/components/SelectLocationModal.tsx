@@ -118,11 +118,11 @@ export const SelectLocationModal: React.FC<SelectLocationModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-      <div className="relative w-full max-w-lg bg-[#0b1322] border border-[#1e3455] rounded-2xl shadow-2xl p-6 text-slate-200">
+      <div className="relative w-full max-w-lg bg-[#191f26] border border-[#3b4654] rounded-2xl shadow-2xl p-6 text-slate-200">
         {/* Header */}
-        <div className="flex items-start justify-between pb-3 border-b border-[#182740]">
+        <div className="flex items-start justify-between pb-3 border-b border-[#2c3540]">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-purple-500/20 border border-purple-500/40 flex items-center justify-center text-purple-300 shadow-[0_0_12px_rgba(168,85,247,0.3)]">
+            <div className="w-9 h-9 rounded-xl bg-purple-500/20 border border-purple-500/40 flex items-center justify-center text-purple-300">
               <Compass className="w-5 h-5 text-purple-300" />
             </div>
             <div>
@@ -136,7 +136,7 @@ export const SelectLocationModal: React.FC<SelectLocationModalProps> = ({
           </div>
           <button
             onClick={onClose}
-            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-[#16253d] transition-colors cursor-pointer"
+            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-[#212831] transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -160,8 +160,8 @@ export const SelectLocationModal: React.FC<SelectLocationModalProps> = ({
                       onClick={() => setSelectedLoc(stop)}
                       className={`px-2.5 py-1 rounded-lg text-xs font-mono transition-all cursor-pointer ${
                         isSelected
-                          ? 'bg-teal-500/20 text-teal-300 border border-teal-400 shadow-[0_0_10px_rgba(56,217,185,0.3)] font-bold'
-                          : 'bg-[#0f1b2e] text-slate-300 border border-[#1f3352] hover:border-teal-500/40 hover:text-white'
+                          ? 'bg-teal-500/20 text-teal-300 border border-teal-400 font-bold'
+                          : 'bg-[#212831] text-slate-300 border border-[#2c3540] hover:border-teal-500/40 hover:text-white'
                       }`}
                     >
                       {stop}
@@ -187,8 +187,8 @@ export const SelectLocationModal: React.FC<SelectLocationModalProps> = ({
                     onClick={() => setSelectedLoc(hub)}
                     className={`px-2.5 py-1 rounded-lg text-xs font-mono transition-all cursor-pointer ${
                       isSelected
-                        ? 'bg-purple-500/20 text-purple-300 border border-purple-400 shadow-[0_0_10px_rgba(168,85,247,0.3)] font-bold'
-                        : 'bg-[#0f1b2e] text-slate-300 border border-[#1f3352] hover:border-purple-500/40 hover:text-white'
+                        ? 'bg-purple-500/20 text-purple-300 border border-purple-400 font-bold'
+                        : 'bg-[#212831] text-slate-300 border border-[#2c3540] hover:border-purple-500/40 hover:text-white'
                     }`}
                   >
                     {hub}
@@ -209,14 +209,14 @@ export const SelectLocationModal: React.FC<SelectLocationModalProps> = ({
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search station, settlement, moon..."
-                className="w-full bg-[#070c16] border border-[#1e314f] focus:border-teal-400 rounded-lg pl-8 pr-3 py-2 text-xs text-white font-mono focus:outline-none"
+                className="w-full bg-[#151a20] border border-[#2c3540] focus:border-teal-400 rounded-lg pl-8 pr-3 py-2 text-xs text-white font-mono focus:outline-none"
               />
               <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2.5 pointer-events-none" />
             </div>
 
             {/* Filtered list */}
             {search && (
-              <div className="mt-1.5 max-h-40 overflow-y-auto bg-[#070d18] border border-[#1e314f] rounded-lg divide-y divide-[#17253b]">
+              <div className="mt-1.5 max-h-40 overflow-y-auto bg-[#151a20] border border-[#2c3540] rounded-lg divide-y divide-[#212831]">
                 {filteredLocations.map((loc) => (
                   <button
                     key={loc.name}
@@ -225,7 +225,7 @@ export const SelectLocationModal: React.FC<SelectLocationModalProps> = ({
                       setSelectedLoc(loc.name);
                       setSearch('');
                     }}
-                    className="w-full text-left px-3 py-1.5 text-xs font-mono text-slate-200 hover:bg-[#122036] hover:text-teal-300 flex items-center justify-between"
+                    className="w-full text-left px-3 py-1.5 text-xs font-mono text-slate-200 hover:bg-[#212831] hover:text-teal-300 flex items-center justify-between"
                   >
                     <span>{loc.name}</span>
                     <span className="text-[10px] text-slate-500">{loc.system}</span>
@@ -236,7 +236,7 @@ export const SelectLocationModal: React.FC<SelectLocationModalProps> = ({
           </div>
 
           {/* Paste /showlocation Coordinates */}
-          <div className="p-3 rounded-xl bg-[#070d18] border border-amber-500/30 space-y-2">
+          <div className="p-3 rounded-xl bg-[#151a20] border border-amber-500/30 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <label className="text-[10px] font-mono uppercase tracking-wider text-amber-300 font-bold flex items-center gap-1.5">
                 <Crosshair className="w-3.5 h-3.5" />
@@ -256,7 +256,7 @@ export const SelectLocationModal: React.FC<SelectLocationModalProps> = ({
               value={showLocInput}
               onChange={(e) => handleParseShowLoc(e.target.value)}
               placeholder="Coordinates: x:12850457093 y:-10042 z:502"
-              className="w-full bg-[#050912] border border-[#1e314f] focus:border-amber-400 rounded-lg px-3 py-1.5 text-[11px] text-white font-mono focus:outline-none"
+              className="w-full bg-[#151a20] border border-[#2c3540] focus:border-amber-400 rounded-lg px-3 py-1.5 text-[11px] text-white font-mono focus:outline-none"
             />
             {showLocError && (
               <p className="text-[10px] font-mono text-rose-300">{showLocError}</p>
@@ -279,7 +279,7 @@ export const SelectLocationModal: React.FC<SelectLocationModalProps> = ({
           </div>
 
           {/* Current Selection summary */}
-          <div className="p-3 rounded-xl bg-[#09101d] border border-teal-500/30 flex items-center justify-between">
+          <div className="p-3 rounded-xl bg-[#191f26] border border-teal-500/30 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Navigation className="w-4 h-4 text-teal-400" />
               <div>
@@ -299,7 +299,7 @@ export const SelectLocationModal: React.FC<SelectLocationModalProps> = ({
           <button
             type="button"
             onClick={handleConfirm}
-            className="w-full py-2.5 rounded-xl bg-gradient-to-r from-teal-500 to-purple-600 hover:from-teal-400 hover:to-purple-500 text-white font-mono font-bold tracking-wider uppercase text-xs flex items-center justify-center gap-2 shadow-[0_0_16px_rgba(56,217,185,0.3)] transition-all cursor-pointer"
+            className="w-full py-2.5 rounded-xl bg-[#d98a2b] hover:bg-[#e59a3e] text-[#12161b] font-mono font-bold tracking-wider uppercase text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer"
           >
             <Compass className="w-4 h-4" />
             <span>OPTIMIZE & PLOT ROUTE ON NAV MAP</span>

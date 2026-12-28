@@ -2,23 +2,179 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+@theme {
+  /* Option A: Argo Industrial Slate — Core Tokens */
+  --color-argo-canvas: #12161b;
+  --color-argo-sidebar: #101419;
+  --color-argo-surface: #191f26;
+  --color-argo-elevated: #212831;
+  --color-argo-inset: #151a20;
+  --color-argo-border: #2c3540;
+  --color-argo-border-strong: #3b4654;
+  --color-argo-ink: #e4e7eb;
+  --color-argo-ink-muted: #94a0ac;
+  --color-argo-ink-dim: #6c7885;
+  --color-argo-amber: #d98a2b;
+  --color-argo-amber-hover: #e59a3e;
+  --color-argo-blue: #5b9bd5;
+  --color-argo-warn: #e06d32;
+  --color-argo-ok: #3ba878;
+  --color-argo-danger: #c95b5b;
+
+  /* Calibrated Steel-Slate Neutrals */
+  --color-slate-50: #f1f3f5;
+  --color-slate-100: #e4e7eb;
+  --color-slate-200: #d1d6dc;
+  --color-slate-300: #b5bec8;
+  --color-slate-400: #94a0ac;
+  --color-slate-500: #6c7885;
+  --color-slate-600: #515d6a;
+  --color-slate-700: #3b4654;
+  --color-slate-800: #2c3540;
+  --color-slate-900: #191f26;
+  --color-slate-950: #12161b;
+
+  /* Instrument Blue (Pickup / Route / Info — replaces neon teal/cyan) */
+  --color-teal-200: #b9d7f0;
+  --color-teal-300: #8ab8e2;
+  --color-teal-400: #5b9bd5;
+  --color-teal-500: #4a89c2;
+  --color-teal-600: #3b74a8;
+  --color-teal-700: #2e5d88;
+  --color-teal-800: #254869;
+  --color-teal-900: #1d364d;
+  --color-teal-950: #162433;
+
+  --color-cyan-200: #b9d7f0;
+  --color-cyan-300: #8ab8e2;
+  --color-cyan-400: #5b9bd5;
+  --color-cyan-500: #4a89c2;
+  --color-cyan-600: #3b74a8;
+  --color-cyan-700: #2e5d88;
+  --color-cyan-800: #254869;
+  --color-cyan-900: #1d364d;
+  --color-cyan-950: #162433;
+
+  --color-sky-200: #b9d7f0;
+  --color-sky-300: #8ab8e2;
+  --color-sky-400: #5b9bd5;
+  --color-sky-500: #4a89c2;
+  --color-sky-600: #3b74a8;
+  --color-sky-700: #2e5d88;
+  --color-sky-800: #254869;
+  --color-sky-900: #1d364d;
+  --color-sky-950: #162433;
+
+  /* Argo Amber (Primary Accent / Delivery — replaces purple/indigo & harsh yellow) */
+  --color-amber-200: #f2cf9e;
+  --color-amber-300: #e8b46d;
+  --color-amber-400: #d98a2b;
+  --color-amber-500: #c87b22;
+  --color-amber-600: #ad681a;
+  --color-amber-700: #8a5315;
+  --color-amber-800: #663d12;
+  --color-amber-900: #472b0f;
+  --color-amber-950: #2b1f12;
+
+  --color-purple-200: #f2cf9e;
+  --color-purple-300: #e8b46d;
+  --color-purple-400: #d98a2b;
+  --color-purple-500: #c87b22;
+  --color-purple-600: #ad681a;
+  --color-purple-700: #8a5315;
+  --color-purple-800: #663d12;
+  --color-purple-900: #472b0f;
+  --color-purple-950: #2b1f12;
+
+  --color-indigo-200: #b9d7f0;
+  --color-indigo-300: #8ab8e2;
+  --color-indigo-400: #5b9bd5;
+  --color-indigo-500: #4a89c2;
+  --color-indigo-600: #3b74a8;
+  --color-indigo-700: #2e5d88;
+  --color-indigo-800: #254869;
+  --color-indigo-900: #1d364d;
+  --color-indigo-950: #162433;
+
+  /* Muted Nominal Green (Loaded / Completed / Ready) */
+  --color-emerald-200: #a6ddc2;
+  --color-emerald-300: #72c8a0;
+  --color-emerald-400: #47b584;
+  --color-emerald-500: #3ba878;
+  --color-emerald-600: #2f8b63;
+  --color-emerald-700: #266f4f;
+  --color-emerald-800: #1f543d;
+  --color-emerald-900: #183d2d;
+  --color-emerald-950: #142720;
+
+  /* Caution Orange (Grid Overflow / Warnings) */
+  --color-orange-200: #f4bda0;
+  --color-orange-300: #ec9768;
+  --color-orange-400: #e06d32;
+  --color-orange-500: #cf5e26;
+  --color-orange-600: #b24e1e;
+  --color-orange-700: #8d3d18;
+  --color-orange-800: #6a2f14;
+  --color-orange-900: #4a2211;
+  --color-orange-950: #2d1810;
+
+  /* Muted Industrial Crimson (Destructive / Error) */
+  --color-red-200: #edb8b0;
+  --color-red-300: #e18d82;
+  --color-red-400: #d46b5f;
+  --color-red-500: #c95b5b;
+  --color-red-600: #b04b4b;
+  --color-red-700: #8d3a3a;
+  --color-red-800: #6b2d2d;
+  --color-red-900: #4c2121;
+  --color-red-950: #2d1717;
+
+  --color-rose-200: #edb8b0;
+  --color-rose-300: #e18d82;
+  --color-rose-400: #d46b5f;
+  --color-rose-500: #c95b5b;
+  --color-rose-600: #b04b4b;
+  --color-rose-700: #8d3a3a;
+  --color-rose-800: #6b2d2d;
+  --color-rose-900: #4c2121;
+  --color-rose-950: #2d1717;
+}
+
 @layer base {
   :root {
     --font-heading: 'Chakra Petch', 'Plus Jakarta Sans', sans-serif;
     --font-body: 'Plus Jakarta Sans', sans-serif;
     --font-telemetry: 'JetBrains Mono', monospace;
+
+    --bg-canvas: #12161b;
+    --bg-sidebar: #101419;
+    --bg-surface: #191f26;
+    --bg-elevated: #212831;
+    --bg-inset: #151a20;
+    --border-subtle: #2c3540;
+    --border-strong: #3b4654;
+    --text-primary: #e4e7eb;
+    --text-secondary: #94a0ac;
+    --text-muted: #6c7885;
+    --accent-primary: #d98a2b;
+    --accent-primary-hover: #e59a3e;
+    --accent-primary-ink: #12161b;
+    --accent-route: #5b9bd5;
+    --state-warn: #e06d32;
+    --state-ok: #3ba878;
+    --state-danger: #c95b5b;
   }
 
   body {
     font-family: var(--font-body);
-    background-color: #060913;
-    color: #e2e8f0;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
     overflow-x: hidden;
   }
 
   h1, h2, h3, h4, .font-scifi {
     font-family: var(--font-heading);
-    letter-spacing: 0.05em;
+    letter-spacing: 0.04em;
   }
 
   .font-mono, .tabular-nums {
@@ -26,38 +182,37 @@
   }
 }
 
-/* Sci-fi HUD elements and glass surfaces */
+/* Industrial slate flat layered surfaces (Linear / Carbon g100 inspired) */
 .scifi-panel {
-  background: linear-gradient(180deg, rgba(14, 22, 38, 0.85) 0%, rgba(9, 15, 27, 0.95) 100%);
-  border: 1px solid rgba(56, 189, 180, 0.15);
-  box-shadow: 0 4px 24px -1px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
 }
 
 .scifi-panel-hover:hover {
-  border-color: rgba(56, 189, 180, 0.35);
-  box-shadow: 0 8px 32px -2px rgba(6, 182, 212, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  border-color: var(--border-strong);
+  background-color: var(--bg-elevated);
 }
 
 .scifi-glow-cyan {
-  box-shadow: 0 0 15px rgba(45, 212, 191, 0.35);
+  border-color: rgba(91, 155, 213, 0.45);
 }
 
 .scifi-glow-amber {
-  box-shadow: 0 0 15px rgba(245, 158, 11, 0.35);
+  border-color: rgba(217, 138, 43, 0.5);
 }
 
-/* Custom sci-fi scrollbar */
+/* Matte industrial scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #090e1a;
+  background: var(--bg-canvas);
 }
 ::-webkit-scrollbar-thumb {
-  background: #1e2e4a;
+  background: #2c3540;
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #2dd4bf;
+  background: #465363;
 }

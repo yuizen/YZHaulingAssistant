@@ -263,17 +263,17 @@ export const RouteMissionTimer: React.FC<RouteMissionTimerProps> = React.memo(({
   const isStopped = timer.status === 'stopped';
 
   return (
-    <div className="bg-[#091122] border border-[#1b2f4c] rounded-2xl p-4 shadow-lg flex flex-col lg:flex-row lg:items-center justify-between gap-4 font-mono">
+    <div className="bg-[#191f26] border border-[#2c3540] rounded-2xl p-4 shadow-lg flex flex-col lg:flex-row lg:items-center justify-between gap-4 font-mono">
       <div className="flex items-center gap-3">
         <div
           className={`p-2.5 rounded-xl border ${
             isAllRouteCompleted || isStopped
               ? 'bg-emerald-950/60 border-emerald-500/50 text-emerald-300'
               : isRunning
-              ? 'bg-teal-950/60 border-teal-500/50 text-teal-300 shadow-[0_0_12px_rgba(56,217,185,0.25)]'
+              ? 'bg-teal-950/60 border-teal-500/50 text-teal-300'
               : isPaused
               ? 'bg-amber-950/60 border-amber-500/50 text-amber-300'
-              : 'bg-[#0f1c30] border-[#1d3150] text-slate-400'
+              : 'bg-[#212831] border-[#2c3540] text-slate-400'
           }`}
         >
           <Clock className="w-5 h-5" />
@@ -323,7 +323,7 @@ export const RouteMissionTimer: React.FC<RouteMissionTimerProps> = React.memo(({
 
       {/* Clock Readout & Controls */}
       <div className="flex flex-wrap items-center gap-3">
-        <div className="bg-[#050b14] border border-[#162740] rounded-xl px-4 py-2 flex items-baseline gap-2">
+        <div className="bg-[#151a20] border border-[#2c3540] rounded-xl px-4 py-2 flex items-baseline gap-2">
           <span
             className={`font-mono text-2xl font-bold tracking-widest tabular-nums ${
               isAllRouteCompleted || isStopped
@@ -392,7 +392,7 @@ export const RouteMissionTimer: React.FC<RouteMissionTimerProps> = React.memo(({
             onClick={handleReset}
             disabled={timer.status === 'idle' && timer.accumulatedMs === 0}
             title="Reset flight mission timer"
-            className="p-2 rounded-xl bg-[#0c1626] hover:bg-[#15233c] disabled:opacity-40 disabled:cursor-not-allowed text-slate-400 hover:text-white border border-[#1d2f4a] transition-colors cursor-pointer"
+            className="p-2 rounded-xl bg-[#191f26] hover:bg-[#212831] disabled:opacity-40 disabled:cursor-not-allowed text-slate-400 hover:text-white border border-[#2c3540] transition-colors cursor-pointer"
           >
             <RotateCcw className="w-4 h-4" />
           </button>

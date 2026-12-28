@@ -47,9 +47,9 @@ export const TelemetryBridgeModal: React.FC<TelemetryBridgeModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-      <div className="relative w-full max-w-lg bg-[#0b1322] border border-[#1e3455] rounded-2xl shadow-2xl p-6 text-slate-200 space-y-4">
+      <div className="relative w-full max-w-lg bg-[#191f26] border border-[#3b4654] rounded-2xl shadow-2xl p-6 text-slate-200 space-y-4">
         {/* Header */}
-        <div className="flex items-start justify-between pb-3 border-b border-[#182740]">
+        <div className="flex items-start justify-between pb-3 border-b border-[#2c3540]">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-teal-500/20 border border-teal-500/40 flex items-center justify-center text-teal-300">
               <Radio className="w-5 h-5" />
@@ -66,14 +66,14 @@ export const TelemetryBridgeModal: React.FC<TelemetryBridgeModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-[#16253d] transition-colors cursor-pointer"
+            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-[#212831] transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Feature summary (hauling-only) */}
-        <div className="bg-[#070d18] border border-[#182842] rounded-xl p-3.5 space-y-1.5 text-[11px] font-mono text-slate-300">
+        <div className="bg-[#151a20] border border-[#2c3540] rounded-xl p-3.5 space-y-1.5 text-[11px] font-mono text-slate-300">
           <div className="text-[10px] uppercase tracking-wider text-teal-400 font-bold mb-1">
             Hauling Fields Tracked (v1 Protocol)
           </div>
@@ -94,7 +94,7 @@ export const TelemetryBridgeModal: React.FC<TelemetryBridgeModalProps> = ({
             value={urlInput}
             onChange={(e) => setUrlInput(e.target.value)}
             placeholder={DEFAULT_BRIDGE_WS_URL}
-            className="w-full bg-[#070c16] border border-[#1e314f] focus:border-teal-400 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none"
+            className="w-full bg-[#151a20] border border-[#2c3540] focus:border-teal-400 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none"
           />
           <p className="text-[10px] font-mono text-slate-500 mt-1">
             Your desktop bridge holds the SC Comms passphrase locally. The browser never receives it.
@@ -102,7 +102,7 @@ export const TelemetryBridgeModal: React.FC<TelemetryBridgeModalProps> = ({
         </div>
 
         {/* Status box */}
-        <div className="p-3 rounded-xl bg-[#070d18] border border-[#182842] text-xs font-mono space-y-2">
+        <div className="p-3 rounded-xl bg-[#151a20] border border-[#2c3540] text-xs font-mono space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-slate-400">Status</span>
             {isConnected ? (
@@ -132,7 +132,7 @@ export const TelemetryBridgeModal: React.FC<TelemetryBridgeModalProps> = ({
           )}
 
           {isConnected && (
-            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#15243b] text-[11px]">
+            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#212831] text-[11px]">
               <div>
                 <span className="text-[9px] text-slate-500 block uppercase">Location</span>
                 <span className="text-teal-300 font-bold truncate block">
@@ -168,7 +168,7 @@ export const TelemetryBridgeModal: React.FC<TelemetryBridgeModalProps> = ({
                 <span className="text-[9px] text-slate-500 block uppercase">Calibrated Legs</span>
                 <span className="text-purple-300 font-bold">{calibratedLegCount} cached</span>
               </div>
-              <div className="col-span-2 pt-2 border-t border-[#15243b]">
+              <div className="col-span-2 pt-2 border-t border-[#212831]">
                 <span className="text-[9px] text-slate-500 block uppercase">Tracked Contract (Telemetry)</span>
                 {bridgeState.trackedContract ? (
                   <div className="mt-1 space-y-0.5 text-[10px]">
@@ -208,7 +208,7 @@ export const TelemetryBridgeModal: React.FC<TelemetryBridgeModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 rounded-xl bg-[#111e33] hover:bg-[#182a46] border border-[#213657] text-slate-300 font-mono text-xs font-bold cursor-pointer"
+            className="px-4 py-2 rounded-xl bg-[#212831] hover:bg-[#2c3540] border border-[#3b4654] text-slate-300 font-mono text-xs font-bold cursor-pointer"
           >
             Close
           </button>

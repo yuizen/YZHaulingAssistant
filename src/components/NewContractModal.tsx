@@ -95,6 +95,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
   const [payoutSource, setPayoutSource] = useState<'manual' | 'ocr' | 'bridge' | null>(null);
   const initSessionKeyRef = useRef<string | null>(null);
   const lastOcrParsedRef = useRef<ParsedContractOCR | null>(null);
+  const didRunOcrRef = useRef<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const modalContentRef = useRef<HTMLDivElement>(null);
 
@@ -185,6 +186,12 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
     if (!isOpen) {
       initSessionKeyRef.current = null;
       lastOcrParsedRef.current = null;
+      if (didRunOcrRef.current) {
+        didRunOcrRef.current = false;
+        void import('../utils/tesseractOcr')
+          .then((m) => m.terminateBackgroundWorker())
+          .catch(() => {});
+      }
       return;
     }
 
@@ -338,6 +345,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
     setOcrLog('Preprocessing mobiGlas image & initializing local OCR worker...');
 
     try {
+      didRunOcrRef.current = true;
       const { runClientSideOCR } = await import('../utils/tesseractOcr');
       const parsed = await runClientSideOCR(imageSource, (progress, status) => {
         setOcrProgress(progress);
@@ -874,12 +882,12 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
       <div
         ref={modalContentRef}
-        className="relative w-full max-w-2xl bg-[#0b1322] border border-[#1d2f4d] rounded-2xl shadow-2xl p-6 text-slate-200 my-8"
+        className="relative w-full max-w-2xl bg-[#191f26] border border-[#2c3540] rounded-2xl shadow-2xl p-6 text-slate-200 my-8"
       >
         {/* Header */}
-        <div className="flex items-center justify-between pb-4 border-b border-[#182740]">
+        <div className="flex items-center justify-between pb-4 border-b border-[#2c3540]">
           <div>
-            <h2 className="font-scifi text-xl font-bold tracking-wider text-[#38d9b9] flex items-center gap-2">
+            <h2 className="font-scifi text-xl font-bold tracking-wider text-[#d98a2b] flex items-center gap-2">
               {contractToEdit ? 'EDIT CONTRACT' : 'ADD CONTRACT'}
             </h2>
             <p className="text-[11px] font-mono text-slate-400 mt-0.5">
@@ -888,7 +896,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
           </div>
           <button
             onClick={onClose}
-            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-[#16253d] transition-colors cursor-pointer"
+            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-[#212831] transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -929,7 +937,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                 </span>
                 <div className="flex items-center gap-1.5">
                   {(bridgeSystem || activeGameLogDraft?.system) && (
-                    <span className="text-[10px] px-2 py-0.5 rounded bg-[#081320] border border-cyan-500/30 text-amber-300">
+                    <span className="text-[10px] px-2 py-0.5 rounded bg-[#191f26] border border-cyan-500/30 text-amber-300">
                       {bridgeSystem || activeGameLogDraft?.system}
                     </span>
                   )}
@@ -938,7 +946,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                       type="button"
                       onClick={() => applyLiveFusionToForm(payoutSource === 'manual')}
                       title="Pull latest Bridge telemetry & Game.log details without losing manual payout"
-                      className="text-[10px] px-2 py-0.5 rounded bg-[#0c1a2e] hover:bg-[#142a47] border border-teal-500/40 text-teal-200 flex items-center gap-1 cursor-pointer transition-colors"
+                      className="text-[10px] px-2 py-0.5 rounded bg-[#191f26] hover:bg-[#2c3540] border border-teal-500/40 text-teal-200 flex items-center gap-1 cursor-pointer transition-colors"
                     >
                       <RefreshCw className="w-2.5 h-2.5" />
                       <span>Re-sync Live</span>
@@ -948,7 +956,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
               </div>
 
               {telemetryContract && (telemetryContract.title || telemetryContract.giverName || telemetryContract.currentObjectiveText || telemetryContract.objectivesTotal) && (
-                <div className="text-[10px] text-slate-300 bg-[#060d18]/70 border border-teal-500/25 rounded-lg px-2.5 py-1.5 space-y-0.5">
+                <div className="text-[10px] text-slate-300 bg-[#151a20]/70 border border-teal-500/25 rounded-lg px-2.5 py-1.5 space-y-0.5">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="text-teal-300 font-semibold truncate">
                       {telemetryContract.giverName || 'Tracked Contract'}
@@ -970,7 +978,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                     <div className="text-slate-200 truncate" title={cleanBridgeTitle(telemetryContract.title)}>
                       Tracked: {cleanBridgeTitle(telemetryContract.title)}
                       {telemetryContract.contractId && (
-                        <span className="ml-1.5 text-[9px] text-teal-300/90 bg-[#0d1f30] border border-teal-500/30 px-1 py-0.2 rounded">
+                        <span className="ml-1.5 text-[9px] text-teal-300/90 bg-[#212831] border border-teal-500/30 px-1 py-0.2 rounded">
                           #{getContractShortId(telemetryContract.contractId)}
                         </span>
                       )}
@@ -1016,7 +1024,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                     <button
                       type="button"
                       onClick={() => applyLiveFusionToForm(payoutSource === 'manual', true)}
-                      className="shrink-0 px-2.5 py-1 rounded bg-amber-400 hover:bg-amber-300 text-[#1b1202] font-bold cursor-pointer transition-colors"
+                      className="shrink-0 px-2.5 py-1 rounded bg-amber-400 hover:bg-amber-300 text-[#261d12] font-bold cursor-pointer transition-colors"
                     >
                       Use Bridge Anyway
                     </button>
@@ -1040,7 +1048,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                     <button
                       type="button"
                       onClick={handleUseScreenshotContract}
-                      className="shrink-0 px-2.5 py-1 rounded bg-amber-400 hover:bg-amber-300 text-[#1b1202] font-bold cursor-pointer transition-colors"
+                      className="shrink-0 px-2.5 py-1 rounded bg-amber-400 hover:bg-amber-300 text-[#261d12] font-bold cursor-pointer transition-colors"
                     >
                       Use Screenshot Contract
                     </button>
@@ -1085,7 +1093,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="w-full bg-[#070c16] border border-[#1e314f] focus:border-teal-400 rounded-lg px-3 py-2 text-sm text-white font-mono focus:outline-none focus:ring-1 focus:ring-teal-400/40"
+                className="w-full bg-[#151a20] border border-[#2c3540] focus:border-teal-400 rounded-lg px-3 py-2 text-sm text-white font-mono focus:outline-none focus:ring-1 focus:ring-teal-400/40"
                 placeholder="e.g. Member | Stellar Medium Haul | to Ruin Station"
                 required
               />
@@ -1122,7 +1130,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                     setPayout(v === '' ? '' : Number(v));
                     setPayoutSource(v === '' ? null : 'manual');
                   }}
-                  className="w-full bg-[#070c16] border border-[#1e314f] focus:border-teal-400 rounded-lg pl-3 pr-8 py-2 text-sm text-[#f6b245] placeholder:text-slate-600 placeholder:font-normal font-mono font-bold focus:outline-none focus:ring-1 focus:ring-teal-400/40"
+                  className="w-full bg-[#151a20] border border-[#2c3540] focus:border-teal-400 rounded-lg pl-3 pr-8 py-2 text-sm text-[#d98a2b] placeholder:text-slate-600 placeholder:font-normal font-mono font-bold focus:outline-none focus:ring-1 focus:ring-teal-400/40"
                   placeholder="Enter payout..."
                 />
                 {payout !== '' && (
@@ -1133,7 +1141,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                       setPayoutSource(null);
                     }}
                     title="Clear payout"
-                    className="absolute right-2 top-2 p-0.5 rounded text-slate-500 hover:text-white hover:bg-[#1a2c47] cursor-pointer"
+                    className="absolute right-2 top-2 p-0.5 rounded text-slate-500 hover:text-white hover:bg-[#2c3540] cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1154,7 +1162,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
               <select
                 value={maxBox}
                 onChange={(e) => setMaxBox(Number(e.target.value))}
-                className="w-full bg-[#070c16] border border-[#1e314f] focus:border-teal-400 rounded-lg px-3 py-2 text-sm text-white font-mono focus:outline-none focus:ring-1 focus:ring-teal-400/40"
+                className="w-full bg-[#151a20] border border-[#2c3540] focus:border-teal-400 rounded-lg px-3 py-2 text-sm text-white font-mono focus:outline-none focus:ring-1 focus:ring-teal-400/40"
               >
                 <option value={32}>32 SCU</option>
                 <option value={24}>24 SCU</option>
@@ -1186,7 +1194,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
             className={`rounded-xl p-3.5 text-xs border border-dashed transition-colors ${
               isDragActive
                 ? 'bg-teal-950/30 border-teal-400'
-                : 'bg-[#09111e]/90 border-teal-500/30'
+                : 'bg-[#191f26]/90 border-teal-500/30'
             }`}
           >
             <div className="flex items-center justify-between gap-2 flex-wrap mb-1">
@@ -1234,7 +1242,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={isScanning}
-                className="px-3 py-1.5 rounded-lg bg-[#112038] hover:bg-[#182d4e] border border-teal-500/40 text-teal-300 font-mono font-semibold flex items-center gap-1.5 transition-colors cursor-pointer text-xs disabled:opacity-50"
+                className="px-3 py-1.5 rounded-lg bg-[#212831] hover:bg-[#2c3540] border border-teal-500/40 text-teal-300 font-mono font-semibold flex items-center gap-1.5 transition-colors cursor-pointer text-xs disabled:opacity-50"
               >
                 <Upload className="w-3.5 h-3.5" />
                 <span>UPLOAD IMAGE</span>
@@ -1266,7 +1274,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
 
             {/* OCR Live Status feedback with Progress Bar */}
             {isScanning && (
-              <div className="mt-2.5 p-3 rounded-lg bg-[#070d17] border border-teal-500/40 space-y-1.5 font-mono text-[11px]">
+              <div className="mt-2.5 p-3 rounded-lg bg-[#151a20] border border-teal-500/40 space-y-1.5 font-mono text-[11px]">
                 <div className="flex items-center justify-between text-teal-300">
                   <span className="flex items-center gap-1.5">
                     <Sparkles className="w-3.5 h-3.5 text-teal-400 animate-spin" />
@@ -1274,9 +1282,9 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                   </span>
                   <span className="font-bold text-teal-200">{ocrProgress}%</span>
                 </div>
-                <div className="w-full bg-[#111f35] rounded-full h-1.5 overflow-hidden">
+                <div className="w-full bg-[#212831] rounded-full h-1.5 overflow-hidden">
                   <div
-                    className="bg-gradient-to-r from-teal-400 to-emerald-400 h-1.5 rounded-full transition-all duration-300"
+                    className="bg-[#5b9bd5] h-1.5 rounded-full transition-all duration-300"
                     style={{ width: `${Math.max(5, ocrProgress)}%` }}
                   />
                 </div>
@@ -1293,7 +1301,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowRawOcr((v) => !v)}
-                      className="text-[10px] px-2 py-0.5 rounded bg-[#0c182c] border border-[#1e3456] text-slate-300 hover:text-white flex items-center gap-1 shrink-0 cursor-pointer"
+                      className="text-[10px] px-2 py-0.5 rounded bg-[#191f26] border border-[#3b4654] text-slate-300 hover:text-white flex items-center gap-1 shrink-0 cursor-pointer"
                     >
                       <span>{showRawOcr ? 'Hide Raw' : 'Raw Text'}</span>
                       {showRawOcr ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
@@ -1313,7 +1321,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                 )}
 
                 {showRawOcr && ocrRawText && (
-                  <pre className="p-2.5 rounded-lg bg-[#050a14] border border-[#172844] text-[10px] font-mono text-slate-400 max-h-36 overflow-y-auto whitespace-pre-wrap leading-relaxed">
+                  <pre className="p-2.5 rounded-lg bg-[#151a20] border border-[#2c3540] text-[10px] font-mono text-slate-400 max-h-36 overflow-y-auto whitespace-pre-wrap leading-relaxed">
                     {ocrRawText}
                   </pre>
                 )}
@@ -1344,7 +1352,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                         setDestinations((prev) => prev.map((d) => ({ ...d, commodity })));
                       }
                     }}
-                    className="w-3.5 h-3.5 rounded border-[#1e314f] bg-[#060a14] text-teal-400 focus:ring-0 cursor-pointer"
+                    className="w-3.5 h-3.5 rounded border-[#2c3540] bg-[#151a20] text-teal-400 focus:ring-0 cursor-pointer"
                   />
                   <span className="text-[10px] font-mono text-slate-300 flex items-center gap-1">
                     {sameCommodityForAll ? <Lock className="w-2.5 h-2.5 text-teal-400" /> : <Unlock className="w-2.5 h-2.5 text-amber-400" />}
@@ -1372,8 +1380,8 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                   }}
                   className={`w-full border rounded-lg pl-8 pr-3 py-2 text-sm font-mono focus:outline-none transition-colors ${
                     sameCommodityForAll
-                      ? 'bg-[#060a14] border-[#1d2f4d] focus:border-teal-400 text-white'
-                      : 'bg-[#050811] border-[#172439] text-slate-500 cursor-not-allowed opacity-80'
+                      ? 'bg-[#151a20] border-[#2c3540] focus:border-teal-400 text-white'
+                      : 'bg-[#151a20] border-[#212831] text-slate-500 cursor-not-allowed opacity-80'
                   }`}
                   placeholder={sameCommodityForAll ? 'Select commodity...' : '(Per-location commodities enabled below)'}
                   required={sameCommodityForAll}
@@ -1385,15 +1393,15 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
               {isCommodityDropdownOpen && sameCommodityForAll && (
                 <div
                   data-dropdown="true"
-                  className="absolute top-full left-0 right-0 mt-1 max-h-48 overflow-y-auto bg-[#070d18] border border-teal-500/40 rounded-lg shadow-2xl z-40 divide-y divide-[#17253b]"
+                  className="absolute top-full left-0 right-0 mt-1 max-h-48 overflow-y-auto bg-[#151a20] border border-teal-500/40 rounded-lg shadow-2xl z-40 divide-y divide-[#212831]"
                 >
-                  <div className="p-2 border-b border-[#17253b]">
+                  <div className="p-2 border-b border-[#212831]">
                     <input
                       type="text"
                       value={commodityFilter}
                       onChange={(e) => setCommodityFilter(e.target.value)}
                       placeholder="filter commodities..."
-                      className="w-full bg-[#0c1424] px-2 py-1 text-xs text-teal-300 font-mono rounded border border-[#1b2b46] focus:outline-none"
+                      className="w-full bg-[#191f26] px-2 py-1 text-xs text-teal-300 font-mono rounded border border-[#2c3540] focus:outline-none"
                       autoFocus
                     />
                   </div>
@@ -1407,7 +1415,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                         handleMainCommodityChange(c);
                         setIsCommodityDropdownOpen(false);
                       }}
-                      className="w-full text-left px-3 py-1.5 text-xs font-mono text-slate-200 hover:bg-[#122036] hover:text-teal-300 transition-colors cursor-pointer"
+                      className="w-full text-left px-3 py-1.5 text-xs font-mono text-slate-200 hover:bg-[#212831] hover:text-teal-300 transition-colors cursor-pointer"
                     >
                       {c}
                     </button>
@@ -1442,7 +1450,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                   handleTotalSCUChange(e.target.value === '' ? '' : Number(e.target.value))
                 }
                 placeholder="Enter total SCU..."
-                className="w-full bg-[#060a14] border border-[#1d2f4d] focus:border-teal-400 rounded-lg px-3 py-2 text-sm text-teal-300 placeholder:text-slate-600 placeholder:font-normal font-mono font-bold focus:outline-none"
+                className="w-full bg-[#151a20] border border-[#2c3540] focus:border-teal-400 rounded-lg px-3 py-2 text-sm text-teal-300 placeholder:text-slate-600 placeholder:font-normal font-mono font-bold focus:outline-none"
                 required
               />
               <span className="text-[10px] text-slate-500 font-mono block mt-0.5">
@@ -1452,7 +1460,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
           </div>
 
           {/* PICKUP LOCATIONS SECTION */}
-          <div className="bg-[#080e1a] border border-[#1c2c48] rounded-xl p-3.5 space-y-3">
+          <div className="bg-[#151a20] border border-[#2c3540] rounded-xl p-3.5 space-y-3">
             <div className="flex items-center justify-between">
               <label className="text-[11px] font-mono tracking-wider text-teal-400 font-bold uppercase flex items-center gap-1.5">
                 <MapPin className="w-3.5 h-3.5 text-teal-400" />
@@ -1467,7 +1475,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
 
             <div className="space-y-3">
               {pickups.map((pickup, idx) => (
-                <div key={pickup.id} className="p-2.5 rounded-lg bg-[#0b1422] border border-[#162740] space-y-2">
+                <div key={pickup.id} className="p-2.5 rounded-lg bg-[#191f26] border border-[#2c3540] space-y-2">
                   <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
                     {/* Location selector (col-span-5) */}
                     <div className="md:col-span-5 relative" data-dropdown="true">
@@ -1487,7 +1495,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                             setLocationFilter(e.target.value);
                             setActiveLocationDropdown({ type: 'pickup', id: pickup.id });
                           }}
-                          className="w-full bg-[#060a14] border border-[#1d2f4d] focus:border-teal-400 rounded-lg pl-7 pr-3 py-1.5 text-xs text-white font-mono focus:outline-none"
+                          className="w-full bg-[#151a20] border border-[#2c3540] focus:border-teal-400 rounded-lg pl-7 pr-3 py-1.5 text-xs text-white font-mono focus:outline-none"
                           placeholder="Select pickup station..."
                           required
                         />
@@ -1498,7 +1506,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                       {activeLocationDropdown?.type === 'pickup' && activeLocationDropdown.id === pickup.id && (
                         <div
                           data-dropdown="true"
-                          className="absolute top-full left-0 right-0 mt-1 max-h-52 overflow-y-auto bg-[#070d18] border border-teal-500/40 rounded-lg shadow-2xl z-40 divide-y divide-[#17253b]"
+                          className="absolute top-full left-0 right-0 mt-1 max-h-52 overflow-y-auto bg-[#151a20] border border-teal-500/40 rounded-lg shadow-2xl z-40 divide-y divide-[#212831]"
                         >
                           {LOCATIONS_LIST.filter((l) =>
                             l.name.toLowerCase().includes(locationFilter.toLowerCase()) ||
@@ -1512,7 +1520,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                                 handlePickupChange(pickup.id, 'location', loc.name);
                                 setActiveLocationDropdown(null);
                               }}
-                              className="w-full text-left px-3 py-2 text-xs font-mono text-slate-200 hover:bg-[#122036] hover:text-teal-300 flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                              className="w-full text-left px-3 py-2 text-xs font-mono text-slate-200 hover:bg-[#212831] hover:text-teal-300 flex items-center justify-between gap-2 cursor-pointer transition-colors"
                             >
                               <div className="min-w-0">
                                 <div className="font-bold text-white truncate flex items-center gap-1.5">
@@ -1563,7 +1571,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                           type="text"
                           readOnly
                           value={commodity || 'Carbon'}
-                          className="w-full bg-[#060a14]/60 border border-[#16253c] text-slate-400 rounded-lg px-2.5 py-1.5 text-xs font-mono cursor-not-allowed opacity-80"
+                          className="w-full bg-[#151a20]/60 border border-[#212831] text-slate-400 rounded-lg px-2.5 py-1.5 text-xs font-mono cursor-not-allowed opacity-80"
                         />
                       ) : (
                         <div className="relative" data-dropdown-trigger="true">
@@ -1579,7 +1587,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                               setSlotCommodityFilter(e.target.value);
                               setActiveCommodityDropdown({ type: 'pickup', id: pickup.id });
                             }}
-                            className="w-full bg-[#060a14] border border-[#1d2f4d] focus:border-teal-400 rounded-lg px-2.5 py-1.5 text-xs text-teal-300 font-mono focus:outline-none"
+                            className="w-full bg-[#151a20] border border-[#2c3540] focus:border-teal-400 rounded-lg px-2.5 py-1.5 text-xs text-teal-300 font-mono focus:outline-none"
                             placeholder="Slot commodity..."
                             required
                           />
@@ -1588,7 +1596,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                           {activeCommodityDropdown?.type === 'pickup' && activeCommodityDropdown.id === pickup.id && (
                             <div
                               data-dropdown="true"
-                              className="absolute top-full left-0 right-0 mt-1 max-h-40 overflow-y-auto bg-[#070d18] border border-teal-500/40 rounded-lg shadow-2xl z-40 divide-y divide-[#17253b]"
+                              className="absolute top-full left-0 right-0 mt-1 max-h-40 overflow-y-auto bg-[#151a20] border border-teal-500/40 rounded-lg shadow-2xl z-40 divide-y divide-[#212831]"
                             >
                               {COMMODITIES_LIST.filter((c) =>
                                 c.toLowerCase().includes(slotCommodityFilter.toLowerCase())
@@ -1600,7 +1608,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                                     handlePickupChange(pickup.id, 'commodity', c);
                                     setActiveCommodityDropdown(null);
                                   }}
-                                  className="w-full text-left px-3 py-1.5 text-xs font-mono text-slate-200 hover:bg-[#122036] hover:text-teal-300 transition-colors cursor-pointer"
+                                  className="w-full text-left px-3 py-1.5 text-xs font-mono text-slate-200 hover:bg-[#212831] hover:text-teal-300 transition-colors cursor-pointer"
                                 >
                                   {c}
                                 </button>
@@ -1627,7 +1635,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                               e.target.value === '' ? '' : Number(e.target.value)
                             )
                           }
-                          className="w-full bg-[#060a14] border border-[#1d2f4d] focus:border-teal-400 rounded-lg px-2.5 py-1.5 text-xs text-teal-300 font-mono font-bold focus:outline-none"
+                          className="w-full bg-[#151a20] border border-[#2c3540] focus:border-teal-400 rounded-lg px-2.5 py-1.5 text-xs text-teal-300 font-mono font-bold focus:outline-none"
                           placeholder="SCU..."
                           required
                         />
@@ -1653,7 +1661,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
             <button
               type="button"
               onClick={handleAddPickup}
-              className="w-full py-1.5 rounded-lg border border-[#1e3352] hover:border-teal-500/50 bg-[#091220] hover:bg-[#0e1c31] text-xs font-mono text-teal-400 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              className="w-full py-1.5 rounded-lg border border-[#2c3540] hover:border-teal-500/50 bg-[#191f26] hover:bg-[#212831] text-xs font-mono text-teal-400 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Add Pickup Location</span>
@@ -1661,7 +1669,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
           </div>
 
           {/* DESTINATIONS SECTION */}
-          <div className="bg-[#080e1a] border border-[#1c2c48] rounded-xl p-3.5 space-y-3">
+          <div className="bg-[#151a20] border border-[#2c3540] rounded-xl p-3.5 space-y-3">
             <div className="flex items-center justify-between">
               <label className="text-[11px] font-mono tracking-wider text-purple-400 font-bold uppercase flex items-center gap-1.5">
                 <MapPin className="w-3.5 h-3.5 text-purple-400" />
@@ -1676,7 +1684,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
 
             <div className="space-y-3">
               {destinations.map((dest, idx) => (
-                <div key={dest.id} className="p-2.5 rounded-lg bg-[#0b1422] border border-[#162740] space-y-2">
+                <div key={dest.id} className="p-2.5 rounded-lg bg-[#191f26] border border-[#2c3540] space-y-2">
                   <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
                     {/* Location selector (col-span-5) */}
                     <div className="md:col-span-5 relative" data-dropdown="true">
@@ -1696,7 +1704,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                             setLocationFilter(e.target.value);
                             setActiveLocationDropdown({ type: 'destination', id: dest.id });
                           }}
-                          className="w-full bg-[#060a14] border border-[#1d2f4d] focus:border-teal-400 rounded-lg pl-7 pr-3 py-1.5 text-xs text-white font-mono focus:outline-none"
+                          className="w-full bg-[#151a20] border border-[#2c3540] focus:border-teal-400 rounded-lg pl-7 pr-3 py-1.5 text-xs text-white font-mono focus:outline-none"
                           placeholder="Select destination station..."
                           required
                         />
@@ -1707,7 +1715,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                       {activeLocationDropdown?.type === 'destination' && activeLocationDropdown.id === dest.id && (
                         <div
                           data-dropdown="true"
-                          className="absolute top-full left-0 right-0 mt-1 max-h-52 overflow-y-auto bg-[#070d18] border border-teal-500/40 rounded-lg shadow-2xl z-40 divide-y divide-[#17253b]"
+                          className="absolute top-full left-0 right-0 mt-1 max-h-52 overflow-y-auto bg-[#151a20] border border-teal-500/40 rounded-lg shadow-2xl z-40 divide-y divide-[#212831]"
                         >
                           {LOCATIONS_LIST.filter((l) =>
                             l.name.toLowerCase().includes(locationFilter.toLowerCase()) ||
@@ -1721,7 +1729,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                                 handleDestinationChange(dest.id, 'location', loc.name);
                                 setActiveLocationDropdown(null);
                               }}
-                              className="w-full text-left px-3 py-2 text-xs font-mono text-slate-200 hover:bg-[#122036] hover:text-purple-300 flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                              className="w-full text-left px-3 py-2 text-xs font-mono text-slate-200 hover:bg-[#212831] hover:text-purple-300 flex items-center justify-between gap-2 cursor-pointer transition-colors"
                             >
                               <div className="min-w-0">
                                 <div className="font-bold text-white truncate flex items-center gap-1.5">
@@ -1772,7 +1780,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                           type="text"
                           readOnly
                           value={commodity || 'Carbon'}
-                          className="w-full bg-[#060a14]/60 border border-[#16253c] text-slate-400 rounded-lg px-2.5 py-1.5 text-xs font-mono cursor-not-allowed opacity-80"
+                          className="w-full bg-[#151a20]/60 border border-[#212831] text-slate-400 rounded-lg px-2.5 py-1.5 text-xs font-mono cursor-not-allowed opacity-80"
                         />
                       ) : (
                         <div className="relative" data-dropdown-trigger="true">
@@ -1788,7 +1796,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                               setSlotCommodityFilter(e.target.value);
                               setActiveCommodityDropdown({ type: 'destination', id: dest.id });
                             }}
-                            className="w-full bg-[#060a14] border border-[#1d2f4d] focus:border-teal-400 rounded-lg px-2.5 py-1.5 text-xs text-purple-300 font-mono focus:outline-none"
+                            className="w-full bg-[#151a20] border border-[#2c3540] focus:border-teal-400 rounded-lg px-2.5 py-1.5 text-xs text-purple-300 font-mono focus:outline-none"
                             placeholder="Slot commodity..."
                             required
                           />
@@ -1797,7 +1805,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                           {activeCommodityDropdown?.type === 'destination' && activeCommodityDropdown.id === dest.id && (
                             <div
                               data-dropdown="true"
-                              className="absolute top-full left-0 right-0 mt-1 max-h-40 overflow-y-auto bg-[#070d18] border border-teal-500/40 rounded-lg shadow-2xl z-40 divide-y divide-[#17253b]"
+                              className="absolute top-full left-0 right-0 mt-1 max-h-40 overflow-y-auto bg-[#151a20] border border-teal-500/40 rounded-lg shadow-2xl z-40 divide-y divide-[#212831]"
                             >
                               {COMMODITIES_LIST.filter((c) =>
                                 c.toLowerCase().includes(slotCommodityFilter.toLowerCase())
@@ -1809,7 +1817,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                                     handleDestinationChange(dest.id, 'commodity', c);
                                     setActiveCommodityDropdown(null);
                                   }}
-                                  className="w-full text-left px-3 py-1.5 text-xs font-mono text-slate-200 hover:bg-[#122036] hover:text-purple-300 transition-colors cursor-pointer"
+                                  className="w-full text-left px-3 py-1.5 text-xs font-mono text-slate-200 hover:bg-[#212831] hover:text-purple-300 transition-colors cursor-pointer"
                                 >
                                   {c}
                                 </button>
@@ -1836,7 +1844,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
                               e.target.value === '' ? '' : Number(e.target.value)
                             )
                           }
-                          className="w-full bg-[#060a14] border border-[#1d2f4d] focus:border-teal-400 rounded-lg px-2.5 py-1.5 text-xs text-purple-300 font-mono font-bold focus:outline-none"
+                          className="w-full bg-[#151a20] border border-[#2c3540] focus:border-teal-400 rounded-lg px-2.5 py-1.5 text-xs text-purple-300 font-mono font-bold focus:outline-none"
                           placeholder="SCU..."
                           required
                         />
@@ -1862,7 +1870,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
             <button
               type="button"
               onClick={handleAddDestination}
-              className="w-full py-1.5 rounded-lg border border-[#1e3352] hover:border-purple-500/50 bg-[#091220] hover:bg-[#0e1c31] text-xs font-mono text-purple-400 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              className="w-full py-1.5 rounded-lg border border-[#2c3540] hover:border-purple-500/50 bg-[#191f26] hover:bg-[#212831] text-xs font-mono text-purple-400 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Add Destination</span>
@@ -1871,7 +1879,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
 
           {/* Capacity Overload Warning Banner matching Star Citizen / RSI Screenshot */}
           {(showOverloadWarning || isExceedingGridLimit) && selectedShip && (
-            <div className="p-3.5 rounded-xl bg-[#140b10] border border-red-500/40 text-xs font-mono space-y-2.5 shadow-[0_0_20px_rgba(239,68,68,0.2)]">
+            <div className="p-3.5 rounded-xl bg-[#2a1a16] border border-red-500/40 text-xs font-mono space-y-2.5">
               <div className="flex items-center justify-between text-slate-300">
                 <span>
                   Haulable Grid: <strong className="text-white font-bold">{totalCargoWithThisContract}</strong> / {haulableShipCapacity} SCU
@@ -1893,7 +1901,7 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
               {/* Solid Red Progress Bar */}
               <div className="w-full h-2 rounded-full bg-red-950/80 border border-red-500/30 overflow-hidden">
                 <div
-                  className="h-full bg-red-500 rounded-full shadow-[0_0_10px_rgba(239,68,68,0.8)]"
+                  className="h-full bg-red-500 rounded-full"
                   style={{ width: '100%' }}
                 />
               </div>
@@ -1914,8 +1922,8 @@ export const NewContractModal: React.FC<NewContractModalProps> = ({
               type="submit"
               className={`w-full py-3 rounded-xl font-mono font-bold tracking-wider uppercase transition-all flex items-center justify-center gap-2 cursor-pointer ${
                 showOverloadWarning && isExceedingGridLimit
-                  ? 'bg-gradient-to-r from-red-600 to-amber-600 hover:from-red-500 hover:to-amber-500 text-white shadow-[0_0_20px_rgba(239,68,68,0.5)]'
-                  : 'bg-gradient-to-r from-teal-500 to-teal-400 hover:from-teal-400 hover:to-teal-300 text-[#05171a] shadow-[0_0_20px_rgba(56,217,185,0.4)]'
+                  ? 'bg-[#e06d32] hover:bg-[#ec7c42] text-[#12161b]'
+                  : 'bg-[#d98a2b] hover:bg-[#e59a3e] text-[#12161b]'
               }`}
             >
               {showOverloadWarning && isExceedingGridLimit ? (

@@ -510,9 +510,9 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
   const snappedSCU = totalPlannedSCU - unassignedCrates.reduce((s, c) => s + c.size, 0);
 
   return (
-    <div className="bg-[#0b1220] border border-[#1b2b45] rounded-xl p-5 space-y-5">
+    <div className="bg-[#191f26] border border-[#2c3540] rounded-xl p-5 space-y-5">
       {/* Section Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#182740]">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#2c3540]">
         <div>
           <h3 className="font-scifi text-base font-bold text-teal-400 tracking-wider flex items-center gap-2">
             <Boxes className="w-4 h-4" />
@@ -527,7 +527,7 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
           href="https://sc-cargo.space/"
           target="_blank"
           rel="noopener noreferrer"
-          className="px-3 py-1.5 rounded-lg bg-[#070d18] border border-teal-500/30 text-teal-300 hover:text-white hover:border-teal-400 text-xs font-mono font-bold flex items-center gap-1.5 transition-colors self-start sm:self-auto"
+          className="px-3 py-1.5 rounded-lg bg-[#151a20] border border-teal-500/30 text-teal-300 hover:text-white hover:border-teal-400 text-xs font-mono font-bold flex items-center gap-1.5 transition-colors self-start sm:self-auto"
           title="Reference sc-cargo.space 3D cargo grid specifications"
         >
           <span>sc-cargo.space</span>
@@ -536,7 +536,7 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
       </div>
 
       {/* Ship Selector + Specs + Capacity Bar */}
-      <div className="bg-[#080e1a] border border-[#182740] rounded-xl p-4 space-y-4">
+      <div className="bg-[#151a20] border border-[#2c3540] rounded-xl p-4 space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
           <div>
             <label className="block text-[11px] font-mono text-teal-400 uppercase tracking-wider mb-1">
@@ -546,7 +546,7 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
               <div
                 data-calc-ship-trigger="true"
                 onClick={() => setIsShipDropdownOpen(!isShipDropdownOpen)}
-                className="w-full bg-[#070c16] border border-[#1d2d48] hover:border-teal-400 rounded-lg px-3 py-2 text-sm text-white font-mono flex items-center justify-between cursor-pointer transition-colors"
+                className="w-full bg-[#151a20] border border-[#2c3540] hover:border-teal-400 rounded-lg px-3 py-2 text-sm text-white font-mono flex items-center justify-between cursor-pointer transition-colors"
               >
                 <div className="flex items-center gap-2 truncate">
                   <span className="font-bold text-white truncate">{selectedShip.name}</span>
@@ -565,9 +565,9 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
               {isShipDropdownOpen && (
                 <div
                   data-calc-ship-dropdown="true"
-                  className="absolute top-full left-0 right-0 mt-1 max-h-64 overflow-y-auto bg-[#070d18] border border-teal-500/40 rounded-xl shadow-2xl z-50 divide-y divide-[#17253b]"
+                  className="absolute top-full left-0 right-0 mt-1 max-h-64 overflow-y-auto bg-[#151a20] border border-teal-500/40 rounded-xl shadow-2xl z-50 divide-y divide-[#212831]"
                 >
-                  <div className="p-2 sticky top-0 bg-[#070d18] border-b border-[#17253b] z-10">
+                  <div className="p-2 sticky top-0 bg-[#151a20] border-b border-[#212831] z-10">
                     <div className="relative">
                       <input
                         type="text"
@@ -575,13 +575,13 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
                         value={shipFilter}
                         onChange={(e) => setShipFilter(e.target.value)}
                         placeholder="Search ship, manufacturer, or 'concept'..."
-                        className="w-full bg-[#0a1220] border border-[#1e304f] focus:border-teal-400 rounded-lg pl-7 pr-3 py-1.5 text-xs text-white font-mono focus:outline-none"
+                        className="w-full bg-[#191f26] border border-[#2c3540] focus:border-teal-400 rounded-lg pl-7 pr-3 py-1.5 text-xs text-white font-mono focus:outline-none"
                       />
                       <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2 top-2 pointer-events-none" />
                     </div>
                   </div>
 
-                  <div className="divide-y divide-[#132035]">
+                  <div className="divide-y divide-[#212831]">
                     {filteredFleet.map((ship) => {
                       const sHaul = getShipHaulingCapacity(ship, false);
                       const sVault = getShipVaultCapacity(ship);
@@ -593,7 +593,7 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
                           className={`w-full text-left px-3 py-2 text-xs font-mono flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                             ship.id === selectedShip.id
                               ? 'bg-teal-500/20 text-teal-300 font-bold'
-                              : 'text-slate-200 hover:bg-[#122036] hover:text-teal-300'
+                              : 'text-slate-200 hover:bg-[#212831] hover:text-teal-300'
                           }`}
                         >
                           <div className="min-w-0">
@@ -661,7 +661,7 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
         </div>
 
         {/* Capacity Bar */}
-        <div className="space-y-1.5 pt-2 border-t border-[#182740]">
+        <div className="space-y-1.5 pt-2 border-t border-[#2c3540]">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
             <span className="text-slate-300">
               Planned Load: <strong className="text-white font-bold">{totalPlannedSCU}</strong> /{' '}
@@ -690,12 +690,10 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
             </span>
           </div>
 
-          <div className="w-full h-2.5 rounded-full bg-[#070d17] border border-[#1c2e48] overflow-hidden p-0.5">
+          <div className="w-full h-2.5 rounded-full bg-[#151a20] border border-[#2c3540] overflow-hidden p-0.5">
             <div
               className={`h-full rounded-full transition-all duration-300 ${
-                isOverloaded
-                  ? 'bg-red-500 shadow-[0_0_12px_rgba(239,68,68,0.5)]'
-                  : 'bg-gradient-to-r from-teal-500 to-[#38d9b9] shadow-[0_0_12px_rgba(56,217,185,0.4)]'
+                isOverloaded ? 'bg-[#e06d32]' : 'bg-[#3ba878]'
               }`}
               style={{ width: `${capacityPercent}%` }}
             />
@@ -722,8 +720,8 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
       </div>
 
       {/* Interactive Containers By Size Builder */}
-      <div className="bg-[#080e1a] border border-[#182740] rounded-xl p-4 space-y-3">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-[#182740]">
+      <div className="bg-[#151a20] border border-[#2c3540] rounded-xl p-4 space-y-3">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-[#2c3540]">
           <div>
             <div className="text-xs font-mono font-bold text-teal-400 uppercase tracking-wider flex items-center gap-2">
               <Layers className="w-4 h-4 text-teal-400" />
@@ -742,7 +740,7 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
                 className={`px-2.5 py-1.5 rounded-lg text-[11px] font-mono font-bold border flex items-center gap-1.5 transition-all cursor-pointer ${
                   includeSecureVault
                     ? 'bg-teal-500/15 text-teal-300 border-teal-500/45'
-                    : 'bg-[#070d17] text-slate-400 hover:text-amber-300 border-[#1a2c47]'
+                    : 'bg-[#151a20] text-slate-400 hover:text-amber-300 border-[#2c3540]'
                 }`}
                 title="Include or exclude Secured Cargo Bay in calculator totals and Auto-Fill."
               >
@@ -758,7 +756,7 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
                 className={`px-2.5 py-1.5 rounded-lg text-[11px] font-mono font-bold border flex items-center gap-1.5 transition-all cursor-pointer ${
                   includeManualOnly
                     ? 'bg-amber-500/20 text-amber-300 border-amber-500/50'
-                    : 'bg-[#070d17] text-slate-400 hover:text-amber-300 border-[#1a2c47]'
+                    : 'bg-[#151a20] text-slate-400 hover:text-amber-300 border-[#2c3540]'
                 }`}
                 title="Include or exclude Dual Cargo Elevators (buggy grid in-game; cargo may disappear) in calculator totals and Auto-Fill."
               >
@@ -780,7 +778,7 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
             <button
               type="button"
               onClick={handleClearAll}
-              className="px-3 py-1.5 rounded-lg text-[11px] font-mono font-bold bg-[#070d17] hover:bg-red-950/50 text-slate-300 hover:text-red-300 border border-[#1a2c47] hover:border-red-500/40 flex items-center gap-1.5 transition-all cursor-pointer"
+              className="px-3 py-1.5 rounded-lg text-[11px] font-mono font-bold bg-[#151a20] hover:bg-red-950/50 text-slate-300 hover:text-red-300 border border-[#2c3540] hover:border-red-500/40 flex items-center gap-1.5 transition-all cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>Clear All</span>
@@ -807,12 +805,12 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
                 }
                 className={`rounded-lg p-2.5 border font-mono transition-all flex flex-col justify-between gap-2 ${
                   isUnsupported
-                    ? 'bg-[#05080f] border-[#111927] text-slate-600 opacity-50'
+                    ? 'bg-[#151a20] border-[#191f26] text-slate-600 opacity-50'
                     : overGridLimit
                     ? 'bg-red-950/40 border-red-500/60 text-red-200'
                     : count > 0
-                    ? 'bg-[#0d1728] border-teal-500/45 text-teal-200'
-                    : 'bg-[#070c16] border-[#142338] text-slate-400'
+                    ? 'bg-[#191f26] border-teal-500/45 text-teal-200'
+                    : 'bg-[#151a20] border-[#212831] text-slate-400'
                 }`}
               >
                 <div className="text-[10px] uppercase font-bold tracking-wider text-center">
@@ -824,7 +822,7 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
                     type="button"
                     onClick={() => handleAdjustCount(boxSize, count - 1)}
                     disabled={count <= 0}
-                    className="w-6 h-7 rounded bg-[#070c16] hover:bg-[#142338] border border-[#1d2d48] text-slate-300 hover:text-white disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center cursor-pointer transition-colors"
+                    className="w-6 h-7 rounded bg-[#151a20] hover:bg-[#212831] border border-[#2c3540] text-slate-300 hover:text-white disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center cursor-pointer transition-colors"
                     aria-label={`Decrease ${boxSize} SCU count`}
                   >
                     <Minus className="w-3 h-3" />
@@ -837,7 +835,7 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
                     disabled={isUnsupported}
                     value={count}
                     onChange={(e) => handleAdjustCount(boxSize, Number(e.target.value))}
-                    className="w-full min-w-0 bg-[#050911] border border-[#1b2b45] focus:border-teal-400 rounded px-1 py-1 text-center text-sm font-bold text-white tabular-nums focus:outline-none disabled:opacity-45 disabled:cursor-not-allowed"
+                    className="w-full min-w-0 bg-[#151a20] border border-[#2c3540] focus:border-teal-400 rounded px-1 py-1 text-center text-sm font-bold text-white tabular-nums focus:outline-none disabled:opacity-45 disabled:cursor-not-allowed"
                     aria-label={`${boxSize} SCU container count`}
                   />
 
@@ -845,7 +843,7 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
                     type="button"
                     onClick={() => handleAdjustCount(boxSize, count + 1)}
                     disabled={isUnsupported}
-                    className="w-6 h-7 rounded bg-[#070c16] hover:bg-[#142338] border border-[#1d2d48] text-slate-300 hover:text-white disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center cursor-pointer transition-colors"
+                    className="w-6 h-7 rounded bg-[#151a20] hover:bg-[#212831] border border-[#2c3540] text-slate-300 hover:text-white disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center cursor-pointer transition-colors"
                     aria-label={`Increase ${boxSize} SCU count`}
                   >
                     <Plus className="w-3 h-3" />
@@ -870,17 +868,17 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
       </div>
 
       {/* Cargo Bay Grid Simulator Canvas */}
-      <div className="bg-[#080e1a] border border-[#182740] rounded-xl p-4 sm:p-5 space-y-4">
+      <div className="bg-[#151a20] border border-[#2c3540] rounded-xl p-4 sm:p-5 space-y-4">
         {/* Bay Navigation Switcher Tabs + Reset Layout Button */}
-        <div className="flex items-center justify-between flex-wrap gap-2 pb-3 border-b border-[#182740]">
+        <div className="flex items-center justify-between flex-wrap gap-2 pb-3 border-b border-[#2c3540]">
           <div className="flex items-center gap-1.5 flex-wrap">
             <button
               type="button"
               onClick={() => setActiveBayId('all')}
               className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
                 activeBayId === 'all'
-                  ? 'bg-teal-500/20 text-teal-300 border border-teal-500/50 shadow-[0_0_10px_rgba(56,217,185,0.25)]'
-                  : 'bg-[#070d17] text-slate-400 hover:text-white border border-[#172740]'
+                  ? 'bg-teal-500/20 text-teal-300 border border-teal-500/50'
+                  : 'bg-[#151a20] text-slate-400 hover:text-white border border-[#2c3540]'
               }`}
             >
               <Layers className="w-3.5 h-3.5 text-teal-400" />
@@ -901,13 +899,13 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
                   onClick={() => setActiveBayId(bay.id)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
                     isSelected
-                      ? 'bg-teal-500/20 text-teal-300 border border-teal-500/50 shadow-[0_0_10px_rgba(56,217,185,0.25)]'
+                      ? 'bg-teal-500/20 text-teal-300 border border-teal-500/50'
                       : isVaultLocked || isManualBay
-                      ? 'bg-[#120e07] text-amber-400/85 border border-amber-600/35 hover:border-amber-500/60'
-                      : 'bg-[#070d17] text-slate-400 hover:text-white border border-[#172740]'
+                      ? 'bg-[#241c13] text-amber-400/85 border border-amber-600/35 hover:border-amber-500/60'
+                      : 'bg-[#151a20] text-slate-400 hover:text-white border border-[#2c3540]'
                   }`}
                 >
-                  <span className="w-2 h-2 rounded-full" style={{ backgroundColor: bay.color || '#38d9b9' }} />
+                  <span className="w-2 h-2 rounded-full" style={{ backgroundColor: bay.color || '#d98a2b' }} />
                   <span>{bay.name}</span>
                   <span className="text-[10px] text-teal-400/80 ml-1">
                     ({bayUsedSCU}/{bay.capacitySCU})
@@ -922,7 +920,7 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
               <button
                 type="button"
                 onClick={handleResetPlacements}
-                className="px-2.5 py-1 rounded-lg bg-[#0d1728] hover:bg-[#14233c] border border-teal-500/40 text-teal-300 hover:text-white flex items-center gap-1.5 cursor-pointer transition-colors"
+                className="px-2.5 py-1 rounded-lg bg-[#191f26] hover:bg-[#212831] border border-teal-500/40 text-teal-300 hover:text-white flex items-center gap-1.5 cursor-pointer transition-colors"
                 title="Clear manual drag positions and auto-pack optimally"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
@@ -974,7 +972,7 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
               ? 'bg-amber-950/30 border-amber-400'
               : unassignedCrates.length > 0
               ? 'bg-red-950/20 border-red-500/50'
-              : 'bg-[#070c16] border-[#1d2e4a]'
+              : 'bg-[#151a20] border-[#2c3540]'
           }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
@@ -1001,7 +999,7 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
                         ? `Disabled: ${selectedShip.name} cargo grids cannot accommodate ${size} SCU`
                         : `Add ${size} SCU crate directly to Off-Grid Staging`
                     }
-                    className="px-2 py-1 rounded bg-[#0c1424] hover:bg-amber-500/20 border border-[#1d2e4a] hover:border-amber-400/60 text-[10px] font-bold text-slate-200 hover:text-amber-200 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                    className="px-2 py-1 rounded bg-[#191f26] hover:bg-amber-500/20 border border-[#2c3540] hover:border-amber-400/60 text-[10px] font-bold text-slate-200 hover:text-amber-200 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
                   >
                     +{size}
                   </button>
@@ -1050,8 +1048,8 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
                     title={reason}
                     className={`px-2.5 py-2 rounded-lg border font-mono cursor-grab active:cursor-grabbing flex flex-col gap-1 min-w-[132px] ${
                       isInspected
-                        ? 'bg-red-950/70 border-white shadow-[0_0_10px_rgba(255,255,255,0.3)]'
-                        : 'bg-[#0a101d] border-red-500/50 hover:border-red-400'
+                        ? 'bg-red-950/70 border-white'
+                        : 'bg-[#191f26] border-red-500/50 hover:border-red-400'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -1105,7 +1103,7 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
 
         {/* Inspected Crate Telemetry Ribbon + Click-to-Move Bar */}
         {inspectedCrate && (
-          <div className="bg-[#07101d] border border-teal-500/50 rounded-xl p-3 text-xs font-mono space-y-2.5 animate-fadeIn shadow-xl">
+          <div className="bg-[#191f26] border border-teal-500/50 rounded-xl p-3 text-xs font-mono space-y-2.5 animate-fadeIn shadow-xl">
             <div className="flex items-center justify-between gap-4">
               <div className="flex items-center gap-3">
                 <div className="p-2 rounded bg-teal-500/10 border border-teal-500/40 text-teal-300 font-bold text-sm">
@@ -1133,7 +1131,7 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
               </button>
             </div>
 
-            <div className="flex items-center gap-1.5 flex-wrap pt-2 border-t border-[#162742]">
+            <div className="flex items-center gap-1.5 flex-wrap pt-2 border-t border-[#2c3540]">
               <span className="text-[10px] text-slate-500 uppercase mr-1">Move {inspectedCrate.size}-SCU to:</span>
               {shipBays.map((bay) => {
                 const isCurrent = inspectedCrate.bayId === bay.id;
@@ -1149,8 +1147,8 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
                       isCurrent
                         ? 'bg-teal-500/25 text-teal-200 border-teal-400/60 cursor-default'
                         : check.allowed
-                        ? 'bg-[#0b1628] hover:bg-teal-500/20 text-slate-200 hover:text-teal-200 border-[#1e3456] hover:border-teal-400 cursor-pointer'
-                        : 'bg-[#070b14] text-slate-600 border-[#131d2f] cursor-not-allowed line-through'
+                        ? 'bg-[#191f26] hover:bg-teal-500/20 text-slate-200 hover:text-teal-200 border-[#3b4654] hover:border-teal-400 cursor-pointer'
+                        : 'bg-[#151a20] text-slate-600 border-[#212831] cursor-not-allowed line-through'
                     }`}
                   >
                     {bay.name}
@@ -1161,7 +1159,7 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
                 <button
                   type="button"
                   onClick={() => handleMoveCrateToBay(inspectedCrate.id, 'unassigned')}
-                  className="px-2 py-1 rounded text-[10px] font-bold border bg-[#130e08] hover:bg-amber-950/60 text-amber-300 border-amber-600/40 cursor-pointer"
+                  className="px-2 py-1 rounded text-[10px] font-bold border bg-[#241c13] hover:bg-amber-950/60 text-amber-300 border-amber-600/40 cursor-pointer"
                 >
                   Unstage Off-Grid
                 </button>
@@ -1222,29 +1220,29 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
                     dragCheck
                       ? dragCheck.allowed
                         ? isDropHover
-                          ? 'bg-[#091c22] border-emerald-400 shadow-[0_0_20px_rgba(16,185,129,0.25)]'
-                          : 'bg-[#07131a] border-emerald-500/50'
+                          ? 'bg-[#1c2630] border-emerald-400'
+                          : 'bg-[#151a20] border-emerald-500/50'
                         : isDropHover
-                        ? 'bg-red-950/30 border-red-500 shadow-[0_0_16px_rgba(239,68,68,0.25)]'
-                        : 'bg-[#0a0b12] border-red-500/35 opacity-80'
+                        ? 'bg-red-950/30 border-red-500'
+                        : 'bg-[#151a20] border-red-500/35 opacity-80'
                       : isVaultLocked
-                      ? 'bg-[#0b0a08] border-amber-600/40'
+                      ? 'bg-[#1b1712] border-amber-600/40'
                       : bay.isManualOnly
-                      ? 'bg-[#0c0a07] border-amber-500/45'
-                      : 'bg-[#070d18] border-[#1b2b45]'
+                      ? 'bg-[#1b1712] border-amber-500/45'
+                      : 'bg-[#151a20] border-[#2c3540]'
                   }`}
                 >
                   {/* Bay Header */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#142338]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#212831]">
                     <div className="flex items-center gap-2 flex-wrap">
                       <div
                         className="w-2.5 h-2.5 rounded-sm shrink-0"
-                        style={{ backgroundColor: bay.color || '#38d9b9' }}
+                        style={{ backgroundColor: bay.color || '#d98a2b' }}
                       />
                       <h4 className="font-scifi text-sm font-bold text-white tracking-wider uppercase">
                         {bay.name}
                       </h4>
-                      <span className="text-[10px] font-mono text-slate-400 px-1.5 py-0.5 bg-[#0e1726] rounded border border-[#1c2d46]">
+                      <span className="text-[10px] font-mono text-slate-400 px-1.5 py-0.5 bg-[#191f26] rounded border border-[#2c3540]">
                         {bay.rows}×{bay.cols}×{bay.height} SCU · Max {bayMaxSingleBox}-SCU
                       </span>
                       {bayMax32 > 0 && !bay.isSecureVault && !bay.isManualOnly && (
@@ -1252,7 +1250,7 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
                           className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border ${
                             bayUsed32 >= bayMax32
                               ? 'bg-amber-950/60 text-amber-300 border-amber-500/40'
-                              : 'bg-[#0c1a24] text-teal-300 border-teal-500/30'
+                              : 'bg-[#191f26] text-teal-300 border-teal-500/30'
                           }`}
                         >
                           32-SCU: {bayUsed32}/{bayMax32}
@@ -1326,7 +1324,7 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
                   )}
 
                   {/* Visual Cargo Deck Grid */}
-                  <div className="relative rounded-lg bg-[#040810] border border-[#15233a] p-3 overflow-x-auto min-h-[150px]">
+                  <div className="relative rounded-lg bg-[#151a20] border border-[#212831] p-3 overflow-x-auto min-h-[150px]">
                     <div className="absolute inset-0 bg-[radial-gradient(#182844_1px,transparent_1px)] [background-size:16px_16px] opacity-40 pointer-events-none" />
 
                     {crates.length === 0 ? (
@@ -1401,7 +1399,7 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
                                 isBeingDragged
                                   ? 'opacity-45 border-dashed border-white'
                                   : isInspected
-                                  ? 'border-white shadow-[0_0_12px_rgba(255,255,255,0.4)] scale-[1.02]'
+                                  ? 'border-white scale-[1.02]'
                                   : colTheme.border
                               } rounded-lg p-2 flex flex-col justify-between transition-all cursor-grab active:cursor-grabbing relative group select-none`}
                             >
@@ -1429,7 +1427,7 @@ export const CalculatorGridPlanner: React.FC<CalculatorGridPlannerProps> = ({ de
                           );
                         })}
                         {hiddenCount > 0 && (
-                          <div className="px-3 py-2 rounded-lg border border-teal-500/40 bg-[#0b1829] font-mono text-xs text-teal-300 flex items-center">
+                          <div className="px-3 py-2 rounded-lg border border-teal-500/40 bg-[#191f26] font-mono text-xs text-teal-300 flex items-center">
                             +{hiddenCount} more crates stacked in {bay.name}
                           </div>
                         )}

@@ -25,8 +25,8 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({ isOpen, onClose })
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-      <div className="relative w-full max-w-md bg-[#0b1322] border border-[#1d2f4d] rounded-2xl shadow-2xl p-6 text-slate-200">
-        <div className="flex items-center justify-between pb-3 border-b border-[#182740]">
+      <div className="relative w-full max-w-md bg-[#191f26] border border-[#2c3540] rounded-2xl shadow-2xl p-6 text-slate-200">
+        <div className="flex items-center justify-between pb-3 border-b border-[#2c3540]">
           <h3 className="font-scifi text-lg font-bold text-white flex items-center gap-2">
             <Heart className="w-4 h-4 text-pink-400 fill-current" />
             <span>COMMUNITY FEEDBACK</span>
@@ -64,7 +64,7 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({ isOpen, onClose })
                     className={`py-1.5 rounded-lg border text-center capitalize transition-colors ${
                       category === cat
                         ? 'bg-teal-500/20 border-teal-500/50 text-teal-300 font-bold'
-                        : 'bg-[#080d18] border-[#1c2c48] text-slate-400 hover:text-white'
+                        : 'bg-[#151a20] border-[#2c3540] text-slate-400 hover:text-white'
                     }`}
                   >
                     {cat}
@@ -83,7 +83,7 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({ isOpen, onClose })
                 rows={4}
                 required
                 placeholder="Share your thoughts on container decomposition, OCR contract recognition, or map accuracy..."
-                className="w-full bg-[#070c16] border border-[#1d2d48] rounded-lg p-2.5 text-white font-mono focus:outline-none focus:border-teal-400"
+                className="w-full bg-[#151a20] border border-[#2c3540] rounded-lg p-2.5 text-white font-mono focus:outline-none focus:border-teal-400"
               />
             </div>
 

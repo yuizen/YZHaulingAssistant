@@ -55,12 +55,30 @@ const COMMODITY_ENTRIES = COMMODITIES_LIST.map((name) => ({
  * Cached dedicated background Web Worker instance.
  * Reusing this worker eliminates repeated WASM initialization overhead.
  */
+const OCR_WORKER_IDLE_MS = 45_000;
 let cachedWorker: Worker | null = null;
 let workerInitializingPromise: Promise<Worker> | null = null;
+let workerIdleTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearWorkerIdleTimer(): void {
+  if (workerIdleTimer !== null) {
+    clearTimeout(workerIdleTimer);
+    workerIdleTimer = null;
+  }
+}
+
+function scheduleWorkerIdleCleanup(): void {
+  clearWorkerIdleTimer();
+  workerIdleTimer = setTimeout(() => {
+    void terminateBackgroundWorker();
+  }, OCR_WORKER_IDLE_MS);
+}
 
 async function getBackgroundWorker(
   onProgress?: (progress: number, status: string) => void
 ): Promise<Worker> {
+  clearWorkerIdleTimer();
+
   if (cachedWorker) {
     return cachedWorker;
   }
@@ -104,6 +122,7 @@ async function getBackgroundWorker(
 }
 
 export async function terminateBackgroundWorker(): Promise<void> {
+  clearWorkerIdleTimer();
   if (cachedWorker) {
     const w = cachedWorker;
     cachedWorker = null;
@@ -960,92 +979,99 @@ export async function runClientSideOCR(
   imageSource: File | string,
   onProgress?: (progress: number, status: string) => void
 ): Promise<ParsedContractOCR> {
+  clearWorkerIdleTimer();
   const startTime = performance.now();
+  let preprocessed: PreprocessedCanvasResult | null = null;
 
-  const preprocessed = await preprocessImageForSpeed(imageSource, onProgress);
+  try {
+    preprocessed = await preprocessImageForSpeed(imageSource, onProgress);
 
-  onProgress?.(20, 'Dispatching enhanced image to local OCR worker...');
-  const worker = await getBackgroundWorker(onProgress);
+    onProgress?.(20, 'Dispatching enhanced image to local OCR worker...');
+    const worker = await getBackgroundWorker(onProgress);
 
-  await worker.setParameters({
-    tessedit_pageseg_mode: PSM.SPARSE_TEXT,
-    preserve_interword_spaces: '1',
-    user_defined_dpi: '300',
-    tessedit_char_whitelist: '',
-  });
+    await worker.setParameters({
+      tessedit_pageseg_mode: PSM.SPARSE_TEXT,
+      preserve_interword_spaces: '1',
+      user_defined_dpi: '300',
+      tessedit_char_whitelist: '',
+    });
 
-  onProgress?.(28, 'Pass 1: Scanning mobiGlas layout & bounding boxes...');
-  const ret = await worker.recognize(preprocessed.dataUrl, {}, { text: true, blocks: true });
-  const rawFallback = ret.data.text || '';
+    onProgress?.(28, 'Pass 1: Scanning mobiGlas layout & bounding boxes...');
+    const ret = await worker.recognize(preprocessed.dataUrl, {}, { text: true, blocks: true });
+    const rawFallback = ret.data.text || '';
 
-  let lines = extractLinesFromBlocks(ret.data.blocks);
+    let lines = extractLinesFromBlocks(ret.data.blocks);
 
-  onProgress?.(76, 'Pass 2: Precision 4x extraction of aUEC reward & SCU quantities...');
-  const roiReward = await extractRewardFromHeaderROI(
-    worker,
-    preprocessed.sourceCanvas,
-    lines,
-    preprocessed.width,
-    preprocessed.height
-  );
-
-  lines = await refineNumericLines(worker, preprocessed.sourceCanvas, lines, onProgress);
-
-  onProgress?.(88, 'Partitioning columns & fuzzy-matching VerseGuide locations...');
-  const spatialText = buildSpatiallyPartitionedText(
-    lines,
-    preprocessed.width,
-    preprocessed.height,
-    rawFallback
-  );
-
-  const avgConfidence =
-    lines.length > 0
-      ? Math.round(lines.reduce((s, l) => s + l.confidence, 0) / lines.length)
-      : Math.round(ret.data.confidence || 0);
-
-  let parsedData = parseStarCitizenData(spatialText, avgConfidence, roiReward ?? undefined);
-
-  // Trigger clean grayscale region-split fallback when Pass 1 struggles on dim/noisy HUDs
-  if (
-    parsedData.confidence < 78 ||
-    parsedData.matchedLocationsCount === 0 ||
-    (parsedData.totalSCU === 0 && parsedData.payout === 0)
-  ) {
-    onProgress?.(93, 'Low-confidence HUD detected — running clean grayscale column fallback...');
-    const regionRes = await runRegionSplitFallback(
+    onProgress?.(76, 'Pass 2: Precision 4x extraction of aUEC reward & SCU quantities...');
+    const roiReward = await extractRewardFromHeaderROI(
       worker,
       preprocessed.sourceCanvas,
+      lines,
       preprocessed.width,
       preprocessed.height
     );
-    if (regionRes) {
-      const regionParsed = parseStarCitizenData(
-        regionRes.text,
-        Math.max(avgConfidence, regionRes.confidence),
-        roiReward ?? undefined
+
+    lines = await refineNumericLines(worker, preprocessed.sourceCanvas, lines, onProgress);
+
+    onProgress?.(88, 'Partitioning columns & fuzzy-matching VerseGuide locations...');
+    const spatialText = buildSpatiallyPartitionedText(
+      lines,
+      preprocessed.width,
+      preprocessed.height,
+      rawFallback
+    );
+
+    const avgConfidence =
+      lines.length > 0
+        ? Math.round(lines.reduce((s, l) => s + l.confidence, 0) / lines.length)
+        : Math.round(ret.data.confidence || 0);
+
+    let parsedData = parseStarCitizenData(spatialText, avgConfidence, roiReward ?? undefined);
+
+    // Trigger clean grayscale region-split fallback when Pass 1 struggles on dim/noisy HUDs
+    if (
+      parsedData.confidence < 78 ||
+      parsedData.matchedLocationsCount === 0 ||
+      (parsedData.totalSCU === 0 && parsedData.payout === 0)
+    ) {
+      onProgress?.(93, 'Low-confidence HUD detected — running clean grayscale column fallback...');
+      const regionRes = await runRegionSplitFallback(
+        worker,
+        preprocessed.sourceCanvas,
+        preprocessed.width,
+        preprocessed.height
       );
-      const scoreParsed = (p: ParsedContractOCR) =>
-        p.matchedLocationsCount * 30 +
-        (p.totalSCU > 0 ? 25 : 0) +
-        (p.payout > 0 ? 20 : 0) +
-        p.confidence;
-      if (scoreParsed(regionParsed) > scoreParsed(parsedData)) {
-        parsedData = regionParsed;
+      if (regionRes) {
+        const regionParsed = parseStarCitizenData(
+          regionRes.text,
+          Math.max(avgConfidence, regionRes.confidence),
+          roiReward ?? undefined
+        );
+        const scoreParsed = (p: ParsedContractOCR) =>
+          p.matchedLocationsCount * 30 +
+          (p.totalSCU > 0 ? 25 : 0) +
+          (p.payout > 0 ? 20 : 0) +
+          p.confidence;
+        if (scoreParsed(regionParsed) > scoreParsed(parsedData)) {
+          parsedData = regionParsed;
+        }
       }
     }
+
+    const durationSec = ((performance.now() - startTime) / 1000).toFixed(2);
+    onProgress?.(100, `Scan complete in ${durationSec}s (${parsedData.confidence}% confidence)`);
+
+    return parsedData;
+  } finally {
+    // Release both full-resolution OCR canvas backing buffers immediately
+    if (preprocessed) {
+      preprocessed.canvas.width = 0;
+      preprocessed.canvas.height = 0;
+      preprocessed.sourceCanvas.width = 0;
+      preprocessed.sourceCanvas.height = 0;
+    }
+    scheduleWorkerIdleCleanup();
   }
-
-  // Release both full-resolution OCR canvas backing buffers immediately
-  preprocessed.canvas.width = 0;
-  preprocessed.canvas.height = 0;
-  preprocessed.sourceCanvas.width = 0;
-  preprocessed.sourceCanvas.height = 0;
-
-  const durationSec = ((performance.now() - startTime) / 1000).toFixed(2);
-  onProgress?.(100, `Scan complete in ${durationSec}s (${parsedData.confidence}% confidence)`);
-
-  return parsedData;
 }
 
 // =========================================================================

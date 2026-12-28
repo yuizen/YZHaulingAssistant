@@ -281,6 +281,7 @@ export function useGameLogSync(existingContracts: HaulingContract[]) {
       }
 
       pollTimerRef.current = window.setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
         void pollConnectedFile();
       }, POLL_INTERVAL_MS);
 
@@ -356,7 +357,18 @@ export function useGameLogSync(existingContracts: HaulingContract[]) {
     [stopPolling]
   );
 
-  useEffect(() => stopPolling, [stopPolling]);
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (!document.hidden && fileHandleRef.current) {
+        void pollConnectedFile();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      stopPolling();
+    };
+  }, [pollConnectedFile, stopPolling]);
 
   const dismissPrompt = useCallback((missionId: string) => {
     setDismissedIds((prev) => {

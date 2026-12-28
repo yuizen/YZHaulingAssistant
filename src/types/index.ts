@@ -163,8 +163,6 @@ export interface TelemetryQuantumTravel {
   destinationName?: string;
   remainingDistanceM?: number;
   etaSeconds?: number;
-  updatedAtMs?: number;
-  initialDistanceM?: number;
 }
 
 export interface TelemetryTrackedContract {
