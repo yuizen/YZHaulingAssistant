@@ -467,7 +467,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     description: 'Lagrange resting platform and repair facility - Internal Cargo Elevator ONLY.',
   },
   {
-    name: 'HUR-L3 Thistledown',
+    name: 'HUR-L3 Thundering Express',
     system: 'Stanton',
     planet: 'Hurston',
     type: 'station',
@@ -487,7 +487,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     description: 'Asteroid perimeter logistics waypoint - Internal Cargo Elevator ONLY.',
   },
   {
-    name: 'HUR-L5 High Horn',
+    name: 'HUR-L5 High Course',
     system: 'Stanton',
     planet: 'Hurston',
     type: 'station',
@@ -731,7 +731,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     description: 'ArcCorp Lagrange 1 major industrial refinery - Internal Cargo Elevator ONLY.',
   },
   {
-    name: 'ARC-L2 Lonely Mountain',
+    name: 'ARC-L2 Lively Pathway',
     system: 'Stanton',
     planet: 'ArcCorp',
     type: 'station',
@@ -741,7 +741,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     description: 'Deep-space asteroid waypoint and rest station - Internal Cargo Elevator ONLY.',
   },
   {
-    name: 'ARC-L3 Modern Day',
+    name: 'ARC-L3 Modern Express',
     system: 'Stanton',
     planet: 'ArcCorp',
     type: 'station',
@@ -913,7 +913,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     description: 'Outer system rest stop and logistics depot - Internal Cargo Elevator ONLY.',
   },
   {
-    name: 'MIC-L3 Hidden Spring',
+    name: 'MIC-L3 Endless Odyssey',
     system: 'Stanton',
     planet: 'microTech',
     type: 'station',
@@ -933,7 +933,7 @@ export const LOCATIONS_LIST: LocationEntry[] = [
     description: 'Asteroid waypoint and refueling platform - Internal Cargo Elevator ONLY.',
   },
   {
-    name: 'MIC-L5 Modern Express',
+    name: 'MIC-L5 Modern Icarus',
     system: 'Stanton',
     planet: 'microTech',
     type: 'station',

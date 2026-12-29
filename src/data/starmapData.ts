@@ -1,6 +1,180 @@
-import { MapNode, SystemName } from '../types';
+import { MapNode, SystemName, Vector3M } from '../types';
+import bodiesData from './bodies.json';
 
-export const STARMAP_SYSTEMS: Record<SystemName, { name: string; starColor: string; description: string; nodes: MapNode[] }> = {
+type LagrangePoint = 'L1' | 'L2' | 'L3' | 'L4' | 'L5';
+
+type BodiesSystemKey = 'STANTON' | 'PYRO' | 'NYX';
+
+/**
+ * Exact system-relative coordinates (meters) pulled directly from:
+ * - VerseGuide live desktop/bodies.json (2026-11-14T06:50:55.679Z) — planets & moons
+ *   Copyright (c) 2026 LordSkippy and the VerseGuide contributors (https://verseguide.com)
+ *   PolyForm Noncommercial License 1.0.0
+ * - Valalol/Star-Citizen-Navigation Database.json — Stanton L1–L5 exact meter vectors
+ *   (captures real in-game anomalies like ARC-L3 at -160° and ARC-L* z = +8,077 m)
+ * - TheBanjolorian/7hills-link places.json (LIVE dump 2026-11) — Pyro L1–L5 stations,
+ *   Stanton/Pyro/Nyx jump gateways, Nyx II & Nyx III (0.001 Gm / 1,000 km precision)
+ */
+const EXACT_COORDS_M: Record<string, Vector3M> = {
+  // Stanton Lagrange stations (exact meters)
+  hur_l1: { x: 11565411328, y: 0, z: 0 },
+  hur_l2: { x: 14135502848, y: 0, z: 0 },
+  hur_l3: { x: -12850457600, y: -1123, z: 0 },
+  hur_l4: { x: 6425228288, y: 11128823808, z: 0 },
+  hur_l5: { x: 6425227776, y: -11128823808, z: 0 },
+  cru_l1: { x: -17065957376, y: -2398464000, z: 0 },
+  cru_l4: { x: -7173168640, y: -17754204160, z: 0 },
+  cru_l5: { x: -11789008988, y: 15089246107, z: 0 },
+  arc_l1: { x: 16729134637, y: -19937006925, z: 8077 },
+  arc_l2: { x: 20446718503, y: -24367450991, z: 8077 },
+  arc_l3: { x: -25043446884, y: 14458841788, z: 8077 }, // real SC angle: -160° (not -180°)
+  arc_l4: { x: 28478354916, y: 5021502483, z: 8077 },
+  arc_l5: { x: -9890422516, y: -27173732225, z: 8077 },
+  mic_l1: { x: 20215824238, y: 33467065008, z: 0 },
+  mic_l2: { x: 24708827153, y: 40905202459, z: 0 },
+  mic_l3: { x: -22457170266, y: -37187612396, z: 0 },
+  mic_l4: { x: -20971933230, y: 38045504032, z: 0 },
+  mic_l5: { x: 43435204288, y: -851406956, z: 0 },
+
+  // Pyro Lagrange stations (LIVE dump 2026-11, captures Checkmate at +50° rather than +60°)
+  checkmate: { x: 10577000000, y: -968000000, z: 0 },
+  starlight_bloom: { x: -14611000000, y: 6575000000, z: 0 },
+  patch_city: { x: 14542000000, y: -10269000000, z: 0 },
+  gaslight: { x: -4305000000, y: -47034000000, z: 0 },
+  rods_v: { x: 41429000000, y: -11279000000, z: 0 },
+  rats_nest_v: { x: -42315000000, y: -7286000000, z: 0 },
+  endgame: { x: 52161000000, y: -44126000000, z: 0 },
+  dudley_daughters: { x: -62036000000, y: -28626000000, z: 0 },
+  megumi: { x: 29122000000, y: 61805000000, z: 0 },
+
+  // Stanton jump gateways (LIVE dump 2026-11)
+  pyro_gateway_stanton: { x: 3310000000, y: -27979000000, z: 0 },
+  terra_gateway_stanton: { x: 51118000000, y: -5270000000, z: 0 },
+  magnus_gateway_stanton: { x: -62284000000, y: 23468000000, z: 0 },
+
+  // Pyro jump gateways (Stanton exact meters; Nyx LIVE dump 2026-11)
+  stanton_gateway_pyro: { x: 34178594702, y: 40592016063, z: 5999 },
+  nyx_gateway_pyro: { x: -35276000000, y: -36052000000, z: 0 },
+
+  // Nyx planets & jump gateways (LIVE dump 2026-11; Nyx I uses VerseGuide bodies.json)
+  nyx_ii: { x: -3591000000, y: 9867000000, z: 0 },
+  nyx_iii: { x: -29110000000, y: -24426000000, z: 0 },
+  pyro_gateway_nyx: { x: -12000000000, y: 20785000000, z: 0 },
+  castra_gateway_nyx: { x: -13500000000, y: -23383000000, z: 0 },
+};
+
+function getVerseGuideBodyCoords(systemKey: BodiesSystemKey, bodyKey: string): Vector3M | undefined {
+  const sys = (bodiesData.systems as Record<string, Record<string, { bx: number; by: number; bz: number }>>)[systemKey];
+  const entry = sys?.[bodyKey];
+  if (!entry) return undefined;
+  return { x: Math.round(entry.bx), y: Math.round(entry.by), z: Math.round(entry.bz) };
+}
+
+/**
+ * Derives a top-level Lagrange station MapNode, preferring exact game-file coordsM
+ * from EXACT_COORDS_M and falling back to orbital L1–L5 geometry only if absent.
+ */
+function makeLagrangeNode(
+  parent: MapNode,
+  point: LagrangePoint,
+  opts: {
+    id: string;
+    name: string;
+    faction: string;
+    security: MapNode['security'];
+    cargoElevator: 'external' | 'internal';
+    description: string;
+    l1l2Fraction?: number;
+  }
+): MapNode {
+  const px = parent.coordsM ? parent.coordsM.x : parent.realGm * 1e9 * Math.cos(parent.angle);
+  const py = parent.coordsM ? parent.coordsM.y : parent.realGm * 1e9 * Math.sin(parent.angle);
+  const pz = parent.coordsM ? parent.coordsM.z : 0;
+
+  const rM = Math.hypot(px, py);
+  const baseAngle = Math.atan2(py, px);
+  const frac = opts.l1l2Fraction ?? 0.10;
+
+  let r2 = rM;
+  let angle2 = baseAngle;
+  let orbitRadius2 = parent.orbitRadius;
+
+  if (point === 'L1') {
+    r2 = rM * (1 - frac);
+    orbitRadius2 = Math.round(parent.orbitRadius * (1 - frac));
+  } else if (point === 'L2') {
+    r2 = rM * (1 + frac);
+    orbitRadius2 = Math.round(parent.orbitRadius * (1 + frac));
+  } else if (point === 'L3') {
+    angle2 = baseAngle + Math.PI;
+  } else if (point === 'L4') {
+    angle2 = baseAngle + Math.PI / 3;
+  } else if (point === 'L5') {
+    angle2 = baseAngle - Math.PI / 3;
+  }
+
+  const exact = EXACT_COORDS_M[opts.id];
+  const finalCoords: Vector3M = exact ?? {
+    x: Math.round(r2 * Math.cos(angle2)),
+    y: Math.round(r2 * Math.sin(angle2)),
+    z: pz,
+  };
+  const finalR = Math.hypot(finalCoords.x, finalCoords.y);
+  const finalAngle = Math.atan2(finalCoords.y, finalCoords.x);
+  const parentR = Math.max(rM, 1);
+  const finalOrbitRadius = Math.round(parent.orbitRadius * (finalR / parentR));
+
+  const realGm = Math.round((finalR / 1e9) * 100) / 100;
+  const realAU = Math.round((realGm / 149.6) * 100) / 100;
+
+  return {
+    id: opts.id,
+    name: opts.name,
+    system: parent.system,
+    type: 'station',
+    parentPlanet: parent.name,
+    orbitRadius: finalOrbitRadius,
+    realGm,
+    realAU,
+    angle: Number(finalAngle.toFixed(4)),
+    coordsM: finalCoords,
+    color: opts.cargoElevator === 'external' ? '#d98a2b' : '#94a0ac',
+    size: opts.cargoElevator === 'external' ? 6 : 5,
+    security: opts.security,
+    faction: opts.faction,
+    cargoElevator: opts.cargoElevator,
+    description: opts.description,
+  };
+}
+
+function appendLagrangeNodes(
+  system: SystemName,
+  baseNodes: MapNode[],
+  specs: Array<{
+    parentId: string;
+    point: LagrangePoint;
+    id: string;
+    name: string;
+    faction: string;
+    security: MapNode['security'];
+    cargoElevator: 'external' | 'internal';
+    description: string;
+    l1l2Fraction?: number;
+  }>
+): MapNode[] {
+  const byId = new Map(baseNodes.map((n) => [n.id, n]));
+  const extra: MapNode[] = [];
+  for (const spec of specs) {
+    const parent = byId.get(spec.parentId);
+    if (!parent) {
+      throw new Error(`Missing parent planet "${spec.parentId}" in ${system} starmap`);
+    }
+    extra.push(makeLagrangeNode(parent, spec.point, spec));
+  }
+  return [...baseNodes, ...extra];
+}
+
+const RAW_STARMAP_SYSTEMS: Record<SystemName, { name: string; starColor: string; description: string; nodes: MapNode[] }> = {
   Stanton: {
     name: 'Stanton',
     starColor: '#f59e0b',
@@ -36,11 +210,6 @@ export const STARMAP_SYSTEMS: Record<SystemName, { name: string; starColor: stri
           { id: 'stanhope', name: 'HDMS-Stanhope', type: 'outpost', faction: 'Hurston Dynamics', distanceGm: 12.85, distanceAU: 0.09, cargoElevator: 'internal', description: 'Planetary surface scrap processing yard.' },
           { id: 'thedus', name: 'HDMS-Thedus', type: 'outpost', faction: 'Hurston Dynamics', distanceGm: 12.85, distanceAU: 0.09, cargoElevator: 'internal', description: 'Savannah agricultural research outpost.' },
           { id: 'orinth', name: 'Reclamation & Disposal Orinth', type: 'settlement', faction: 'Independent', distanceGm: 12.85, distanceAU: 0.09, cargoElevator: 'internal', description: 'Independent wasteland scrap yard.' },
-          { id: 'hurl1', name: 'HUR-L1 Green Glade', type: 'station', faction: 'Lawful', distanceGm: 12.85, distanceAU: 0.09, cargoElevator: 'internal', description: 'Hurston Lagrange 1 refinery station — Internal Cargo Elevator ONLY.' },
-          { id: 'hurl2', name: 'HUR-L2 Faithful Dream', type: 'station', faction: 'Lawful', distanceGm: 12.85, distanceAU: 0.09, cargoElevator: 'internal', description: 'Rest stop and repair station — Internal Cargo Elevator ONLY.' },
-          { id: 'hurl3', name: 'HUR-L3 Thistledown', type: 'station', faction: 'Lawful', distanceGm: 12.85, distanceAU: 0.09, cargoElevator: 'internal', description: 'Trade corridor rest stop — Internal Cargo Elevator ONLY.' },
-          { id: 'hurl4', name: 'HUR-L4 Melodic Fields', type: 'station', faction: 'Lawful', distanceGm: 12.85, distanceAU: 0.09, cargoElevator: 'internal', description: 'Asteroid perimeter station — Internal Cargo Elevator ONLY.' },
-          { id: 'hurl5', name: 'HUR-L5 High Horn', type: 'station', faction: 'Lawful', distanceGm: 12.85, distanceAU: 0.09, cargoElevator: 'internal', description: 'Outer perimeter rest stop — Internal Cargo Elevator ONLY.' },
         ],
       },
       {
@@ -69,9 +238,6 @@ export const STARMAP_SYSTEMS: Record<SystemName, { name: string; starColor: stri
           { id: 'kudre_ore', name: 'Kudre Ore', type: 'outpost', faction: 'Independent', distanceGm: 19.15, distanceAU: 0.13, cargoElevator: 'internal', description: 'Subterranean ore shaft outpost on Daymar.' },
           { id: 'tram_myers', name: 'Tram & Myers Mining', type: 'outpost', faction: 'Lawful', distanceGm: 19.15, distanceAU: 0.13, cargoElevator: 'internal', description: 'Major mineral processing facility on Cellin.' },
           { id: 'terra_mills', name: 'Terra Mills HydroFarm', type: 'outpost', faction: 'Lawful', distanceGm: 19.15, distanceAU: 0.13, cargoElevator: 'internal', description: 'Hydroponic agricultural facility on Cellin.' },
-          { id: 'crul1', name: 'CRU-L1 Ambitious Dream', type: 'station', faction: 'Lawful', distanceGm: 19.15, distanceAU: 0.13, cargoElevator: 'internal', description: 'Crusader Lagrange 1 refinery station — Internal Cargo Elevator ONLY.' },
-          { id: 'crul4', name: 'CRU-L4 Shallow Fields', type: 'station', faction: 'Lawful', distanceGm: 19.15, distanceAU: 0.13, cargoElevator: 'internal', description: 'Asteroid mining station near Crusader — Internal Cargo Elevator ONLY.' },
-          { id: 'crul5', name: 'CRU-L5 Beautiful Glen', type: 'station', faction: 'Lawful', distanceGm: 19.15, distanceAU: 0.13, cargoElevator: 'internal', description: 'Lagrange refueling stop — Internal Cargo Elevator ONLY.' },
         ],
       },
       {
@@ -99,11 +265,6 @@ export const STARMAP_SYSTEMS: Record<SystemName, { name: string; starColor: stri
           { id: 'samson_salvage', name: "Samson & Son's Salvage", type: 'settlement', faction: 'Independent', distanceGm: 28.92, distanceAU: 0.19, cargoElevator: 'internal', description: 'Wala surface salvage yard.' },
           { id: 'shubin_sal2', name: 'Shubin Mining Facility SAL-2', type: 'outpost', faction: 'Lawful', distanceGm: 28.92, distanceAU: 0.19, cargoElevator: 'internal', description: 'Lyria cryo-mining outpost extracting Agricium.' },
           { id: 'shubin_sal5', name: 'Shubin Mining Facility SAL-5', type: 'outpost', faction: 'Lawful', distanceGm: 28.92, distanceAU: 0.19, cargoElevator: 'internal', description: 'Lyria mineral depot and freight staging terminal.' },
-          { id: 'arcl1', name: 'ARC-L1 Wide Forest', type: 'station', faction: 'Lawful', distanceGm: 28.92, distanceAU: 0.19, cargoElevator: 'internal', description: 'ArcCorp Lagrange 1 heavy refinery — Internal Cargo Elevator ONLY.' },
-          { id: 'arcl2', name: 'ARC-L2 Lonely Mountain', type: 'station', faction: 'Lawful', distanceGm: 28.92, distanceAU: 0.19, cargoElevator: 'internal', description: 'Asteroid waypoint rest stop — Internal Cargo Elevator ONLY.' },
-          { id: 'arcl3', name: 'ARC-L3 Modern Day', type: 'station', faction: 'Lawful', distanceGm: 28.92, distanceAU: 0.19, cargoElevator: 'internal', description: 'Transit corridor station — Internal Cargo Elevator ONLY.' },
-          { id: 'arcl4', name: 'ARC-L4 Faint Glen', type: 'station', faction: 'Lawful', distanceGm: 28.92, distanceAU: 0.19, cargoElevator: 'internal', description: 'Lagrange refueling stop — Internal Cargo Elevator ONLY.' },
-          { id: 'arcl5', name: 'ARC-L5 Yellow Core', type: 'station', faction: 'Lawful', distanceGm: 28.92, distanceAU: 0.19, cargoElevator: 'internal', description: 'Logistics station — Internal Cargo Elevator ONLY.' },
         ],
       },
       {
@@ -134,11 +295,6 @@ export const STARMAP_SYSTEMS: Record<SystemName, { name: string; starColor: stri
           { id: 'shubin_sm010', name: 'Shubin Mining Facility SM0-10', type: 'outpost', faction: 'Lawful', distanceGm: 43.44, distanceAU: 0.29, cargoElevator: 'internal', description: 'Mountain mineral extraction outpost on microTech.' },
           { id: 'shubin_sm013', name: 'Shubin Mining Facility SM0-13', type: 'outpost', faction: 'Lawful', distanceGm: 43.44, distanceAU: 0.29, cargoElevator: 'internal', description: 'Glacial valley mining depot on microTech.' },
           { id: 'ghost_hollow', name: 'Ghost Hollow', type: 'settlement', faction: 'Independent', distanceGm: 43.44, distanceAU: 0.29, cargoElevator: 'internal', description: 'Derelict Reclaimer settlement in the forest.' },
-          { id: 'micl1', name: 'MIC-L1 Shallow Frontier', type: 'station', faction: 'Lawful', distanceGm: 43.44, distanceAU: 0.29, cargoElevator: 'internal', description: 'microTech Lagrange 1 refinery — Internal Cargo Elevator ONLY.' },
-          { id: 'micl2', name: 'MIC-L2 Long Forest', type: 'station', faction: 'Lawful', distanceGm: 43.44, distanceAU: 0.29, cargoElevator: 'internal', description: 'Rest stop and logistics depot — Internal Cargo Elevator ONLY.' },
-          { id: 'micl3', name: 'MIC-L3 Hidden Spring', type: 'station', faction: 'Lawful', distanceGm: 43.44, distanceAU: 0.29, cargoElevator: 'internal', description: 'Orbital rest stop — Internal Cargo Elevator ONLY.' },
-          { id: 'micl4', name: 'MIC-L4 Red Crossroads', type: 'station', faction: 'Lawful', distanceGm: 43.44, distanceAU: 0.29, cargoElevator: 'internal', description: 'Refueling platform — Internal Cargo Elevator ONLY.' },
-          { id: 'micl5', name: 'MIC-L5 Modern Express', type: 'station', faction: 'Lawful', distanceGm: 43.44, distanceAU: 0.29, cargoElevator: 'internal', description: 'Outer edge station — Internal Cargo Elevator ONLY.' },
         ],
       },
       {
@@ -146,16 +302,17 @@ export const STARMAP_SYSTEMS: Record<SystemName, { name: string; starColor: stri
         name: 'Pyro Gateway',
         system: 'Stanton',
         type: 'gateway',
-        orbitRadius: 275,
-        realGm: 35.0,
-        realAU: 0.23,
-        angle: 1.85,
+        orbitRadius: 235,
+        realGm: 28.17,
+        realAU: 0.19,
+        angle: -1.453,
+        coordsM: EXACT_COORDS_M.pyro_gateway_stanton,
         color: '#a855f7',
         size: 9,
         security: 'Low',
         faction: 'Inter-System Authority',
         cargoElevator: 'external',
-        description: 'Stanton jump point station linking directly into the Pyro star system (0.23 AU / 35.0 Gm est.), equipped with External & Internal Cargo Elevators.',
+        description: 'Stanton jump point station linking directly into the Pyro star system (0.19 AU / 28.17 Gm, LIVE dump 2026-11), equipped with External & Internal Cargo Elevators.',
       },
       {
         id: 'nyx_gateway_stanton',
@@ -178,32 +335,34 @@ export const STARMAP_SYSTEMS: Record<SystemName, { name: string; starColor: stri
         name: 'Terra Gateway',
         system: 'Stanton',
         type: 'gateway',
-        orbitRadius: 260,
-        realGm: 31.5,
-        realAU: 0.21,
-        angle: 0.85,
+        orbitRadius: 325,
+        realGm: 51.39,
+        realAU: 0.34,
+        angle: -0.1027,
+        coordsM: EXACT_COORDS_M.terra_gateway_stanton,
         color: '#38bdf8',
         size: 8,
         security: 'High',
         faction: 'Inter-System Authority',
         cargoElevator: 'external',
-        description: 'High-security jump gate linking the Stanton commercial sector to Terra (0.21 AU / 31.5 Gm est.), equipped with External & Internal Cargo Elevators.',
+        description: 'High-security jump gate linking the Stanton commercial sector to Terra (0.34 AU / 51.39 Gm, LIVE dump 2026-11), equipped with External & Internal Cargo Elevators.',
       },
       {
         id: 'magnus_gateway_stanton',
         name: 'Magnus Gateway',
         system: 'Stanton',
         type: 'gateway',
-        orbitRadius: 230,
-        realGm: 26.2,
-        realAU: 0.18,
-        angle: 4.65,
+        orbitRadius: 345,
+        realGm: 66.56,
+        realAU: 0.44,
+        angle: 2.7813,
+        coordsM: EXACT_COORDS_M.magnus_gateway_stanton,
         color: '#38bdf8',
         size: 8,
         security: 'Medium',
         faction: 'Inter-System Authority',
         cargoElevator: 'external',
-        description: 'Industrial transport corridor connecting Stanton to Magnus system (0.18 AU / 26.2 Gm est.), equipped with External & Internal Cargo Elevators.',
+        description: 'Industrial transport corridor connecting Stanton to Magnus system (0.44 AU / 66.56 Gm, LIVE dump 2026-11), equipped with External & Internal Cargo Elevators.',
       },
     ],
   },
@@ -252,9 +411,8 @@ export const STARMAP_SYSTEMS: Record<SystemName, { name: string; starColor: stri
         size: 13,
         security: 'Lawless',
         faction: 'Contested (Headhunters / XenoThreat / CfP)',
-        description: 'Arid canyon world orbited by Checkmate Station (0.07 AU / 10.62 Gm).',
+        description: 'Arid canyon world in Pyro II orbit (0.07 AU / 10.62 Gm). Checkmate Station sits at its L4 Lagrange point.',
         subStations: [
-          { id: 'checkmate', name: 'Checkmate Station', type: 'station', faction: 'Headhunters', distanceGm: 10.62, distanceAU: 0.07, cargoElevator: 'external', description: 'Headhunters fortress station above Monox (Pyro II) with External & Internal Cargo Elevators.' },
           { id: 'sunset_mesa', name: 'Sunset Mesa', type: 'settlement', faction: 'Citizens for Prosperity', distanceGm: 10.62, distanceAU: 0.07, cargoElevator: 'internal', description: 'CfP agricultural and trading settlement atop red sandstone.' },
           { id: 'arid_reach', name: 'Arid Reach', type: 'settlement', faction: 'Headhunters', distanceGm: 10.62, distanceAU: 0.07, cargoElevator: 'internal', description: 'Headhunters garrison and scrap market.' },
           { id: 'slowburn', name: 'Slowburn Depot', type: 'outpost', faction: 'XenoThreat', distanceGm: 10.62, distanceAU: 0.07, cargoElevator: 'internal', description: 'Underground munitions caching post.' },
@@ -301,8 +459,6 @@ export const STARMAP_SYSTEMS: Record<SystemName, { name: string; starColor: stri
         description: 'Mineral-rich world orbited by Orbituary, Patch City (L3), and Starlight Service Station (L1) (0.12 AU / 17.80 Gm).',
         subStations: [
           { id: 'orbituary', name: 'Orbituary', type: 'station', faction: 'Independent', distanceGm: 17.80, distanceAU: 0.12, cargoElevator: 'external', description: 'High-orbit waypoint above Bloom (Pyro III) with External & Internal Cargo Elevators.' },
-          { id: 'patch_city', name: 'Patch City', type: 'station', faction: 'Independent', distanceGm: 17.80, distanceAU: 0.12, cargoElevator: 'internal', description: 'Modular freeport in Bloom orbit (Pyro III L3).' },
-          { id: 'starlight_bloom', name: 'Starlight Service Station', type: 'station', faction: 'Independent', distanceGm: 17.80, distanceAU: 0.12, cargoElevator: 'internal', description: 'Refueling waypoint (Pyro III L1).' },
           { id: 'golden_riviera', name: 'The Golden Riviera', type: 'settlement', faction: 'Headhunters', distanceGm: 17.80, distanceAU: 0.12, cargoElevator: 'internal', description: 'Headhunters trade compound.' },
           { id: 'the_yard', name: 'The Yard', type: 'settlement', faction: 'Headhunters', distanceGm: 17.80, distanceAU: 0.12, cargoElevator: 'internal', description: 'Massive chop shop and component market.' },
           { id: 'narenas_rest', name: "Narena's Rest", type: 'settlement', faction: 'Citizens for Prosperity', distanceGm: 17.80, distanceAU: 0.12, cargoElevator: 'internal', description: 'Peaceful trading commune.' },
@@ -358,9 +514,6 @@ export const STARMAP_SYSTEMS: Record<SystemName, { name: string; starColor: stri
         faction: 'Independent Gas Refineries',
         description: 'Massive gas giant with Gaslight station and 6 moons (Ignis, Vatra, Adir, Fairo, Fuego, Vuur) (0.29 AU / 42.94 Gm).',
         subStations: [
-          { id: 'gaslight', name: 'Gaslight', type: 'station', faction: 'Independent', distanceGm: 42.94, distanceAU: 0.29, cargoElevator: 'external', description: 'Atmospheric gas refinery with External & Internal Cargo Elevators.' },
-          { id: 'rods_v', name: "Rod's Fuel 'N Supplies", type: 'station', faction: 'Independent', distanceGm: 42.94, distanceAU: 0.29, cargoElevator: 'internal', description: 'Lagrange refueling waypoint (Pyro V L4).' },
-          { id: 'rats_nest_v', name: "Rat's Nest", type: 'station', faction: 'XenoThreat', distanceGm: 42.94, distanceAU: 0.29, cargoElevator: 'internal', description: 'Fortified pirate bastion (Pyro V L5).' },
           { id: 'ignis_ashland', name: 'Ashland', type: 'settlement', faction: 'Citizens for Prosperity', distanceGm: 42.94, distanceAU: 0.29, cargoElevator: 'internal', description: 'Volcanic ash filtration on Ignis.' },
           { id: 'ignis_kabir', name: "Kabir's Post", type: 'outpost', faction: 'Headhunters', distanceGm: 42.94, distanceAU: 0.29, cargoElevator: 'internal', description: 'Basalt quarry lookout on Ignis.' },
           { id: 'ignis_cinder', name: 'Cinder Flat', type: 'outpost', faction: 'Independent', distanceGm: 42.94, distanceAU: 0.29, cargoElevator: 'internal', description: 'Landing field on Ignis.' },
@@ -395,9 +548,6 @@ export const STARMAP_SYSTEMS: Record<SystemName, { name: string; starColor: stri
         description: 'Distant icy world housing Ruin Station, Megumi Refueling (L5), Endgame (L3), and Dudley & Daughters (L4) (0.46 AU / 68.32 Gm).',
         subStations: [
           { id: 'ruin_station', name: 'Ruin Station', type: 'station', faction: 'Pyrotechnic Amalgamated', distanceGm: 68.32, distanceAU: 0.46, cargoElevator: 'external', description: 'Primary trade & mission hub above Terminus (Pyro VI) with External & Internal Cargo Elevators.' },
-          { id: 'megumi', name: 'Megumi Refueling', type: 'station', faction: 'Independent', distanceGm: 68.32, distanceAU: 0.46, cargoElevator: 'external', description: 'Lagrange refueling outpost (Pyro VI L5) with External & Internal Cargo Elevators.' },
-          { id: 'endgame', name: 'Endgame', type: 'station', faction: 'Independent', distanceGm: 68.32, distanceAU: 0.46, cargoElevator: 'internal', description: 'Remote frontier station (Pyro VI L3).' },
-          { id: 'dudley_daughters', name: 'Dudley & Daughters', type: 'station', faction: 'Independent', distanceGm: 68.32, distanceAU: 0.46, cargoElevator: 'internal', description: 'Frontier depot and repair docks (Pyro VI L4).' },
           { id: 'dudley', name: 'Dudley Outpost', type: 'settlement', faction: 'Independent', distanceGm: 68.32, distanceAU: 0.46, cargoElevator: 'internal', description: 'Remote trading outpost on glaciers.' },
           { id: 'scarpers_turn', name: "Scarper's Turn", type: 'settlement', faction: 'XenoThreat', distanceGm: 68.32, distanceAU: 0.46, cargoElevator: 'internal', description: 'Raider airfield and forward base.' },
           { id: 'rough_landing', name: 'Rough Landing', type: 'settlement', faction: 'Headhunters', distanceGm: 68.32, distanceAU: 0.46, cargoElevator: 'internal', description: 'Frontier settlement with rough landing strips.' },
@@ -434,16 +584,17 @@ export const STARMAP_SYSTEMS: Record<SystemName, { name: string; starColor: stri
         name: 'Nyx Gateway',
         system: 'Pyro',
         type: 'gateway',
-        orbitRadius: 290,
-        realGm: 53.8,
-        realAU: 0.36,
-        angle: 6.10,
+        orbitRadius: 270,
+        realGm: 50.44,
+        realAU: 0.34,
+        angle: -2.3453,
+        coordsM: EXACT_COORDS_M.nyx_gateway_pyro,
         color: '#a855f7',
         size: 9,
         security: 'Lawless',
         faction: 'Inter-System Jump Point',
         cargoElevator: 'external',
-        description: 'Outer jump point gate linking Pyro to the Nyx asteroid fields (0.36 AU / 53.8 Gm est.), equipped with External & Internal Cargo Elevators.',
+        description: 'Outer jump point gate linking Pyro to the Nyx asteroid fields (0.34 AU / 50.44 Gm, LIVE dump 2026-11), equipped with External & Internal Cargo Elevators.',
       },
       {
         id: 'hadrian_gateway_pyro',
@@ -535,18 +686,19 @@ export const STARMAP_SYSTEMS: Record<SystemName, { name: string; starColor: stri
         name: 'Nyx II',
         system: 'Nyx',
         type: 'planet',
-        orbitRadius: 230,
-        realGm: 22.1,
-        realAU: 0.15,
-        angle: 2.8,
+        orbitRadius: 130,
+        realGm: 10.50,
+        realAU: 0.07,
+        angle: 1.9198,
+        coordsM: EXACT_COORDS_M.nyx_ii,
         color: '#38bdf8',
         size: 15,
         security: 'Low',
         faction: 'Independent',
-        description: 'Acidic cloud world surrounded by suspended atmospheric gas refineries (0.15 AU / 22.1 Gm est.).',
+        description: 'Acidic cloud world surrounded by suspended atmospheric gas refineries (0.07 AU / 10.50 Gm, LIVE dump 2026-11).',
         subStations: [
-          { id: 'orbital_research_2', name: 'Orbital Research Depot Nyx II', type: 'station', faction: 'Independent', distanceGm: 22.1, distanceAU: 0.15, cargoElevator: 'internal', description: 'High-orbit atmospheric laboratory.' },
-          { id: 'acidic_refinery', name: 'Acidic Cloud Refinery Platform', type: 'station', faction: 'Independent', distanceGm: 22.1, distanceAU: 0.15, cargoElevator: 'internal', description: 'Atmospheric gas harvesting platform.' },
+          { id: 'orbital_research_2', name: 'Orbital Research Depot Nyx II', type: 'station', faction: 'Independent', distanceGm: 10.50, distanceAU: 0.07, cargoElevator: 'internal', description: 'High-orbit atmospheric laboratory.' },
+          { id: 'acidic_refinery', name: 'Acidic Cloud Refinery Platform', type: 'station', faction: 'Independent', distanceGm: 10.50, distanceAU: 0.07, cargoElevator: 'internal', description: 'Atmospheric gas harvesting platform.' },
         ],
       },
       {
@@ -555,17 +707,18 @@ export const STARMAP_SYSTEMS: Record<SystemName, { name: string; starColor: stri
         system: 'Nyx',
         type: 'planet',
         orbitRadius: 270,
-        realGm: 38.5,
-        realAU: 0.26,
-        angle: 4.85,
+        realGm: 38.00,
+        realAU: 0.25,
+        angle: -2.4435,
+        coordsM: EXACT_COORDS_M.nyx_iii,
         color: '#60a5fa',
         size: 12,
         security: 'Low',
         faction: 'Independent',
-        description: 'Distant icy planetoid enveloped by the dense nebula fog (0.26 AU / 38.5 Gm est.).',
+        description: 'Distant icy planetoid enveloped by the dense nebula fog (0.25 AU / 38.00 Gm, LIVE dump 2026-11).',
         subStations: [
-          { id: 'deep_core_rig', name: 'Deep Core Extraction Platform', type: 'station', faction: 'Independent', distanceGm: 38.5, distanceAU: 0.26, cargoElevator: 'internal', description: 'Automated heavy drilling rig in outer ice field.' },
-          { id: 'rim_cold_post', name: 'Rim Cold Research Post', type: 'station', faction: 'Independent', distanceGm: 38.5, distanceAU: 0.26, cargoElevator: 'internal', description: 'Outer nebula observation station.' },
+          { id: 'deep_core_rig', name: 'Deep Core Extraction Platform', type: 'station', faction: 'Independent', distanceGm: 38.00, distanceAU: 0.25, cargoElevator: 'internal', description: 'Automated heavy drilling rig in outer ice field.' },
+          { id: 'rim_cold_post', name: 'Rim Cold Research Post', type: 'station', faction: 'Independent', distanceGm: 38.00, distanceAU: 0.25, cargoElevator: 'internal', description: 'Outer nebula observation station.' },
         ],
       },
       {
@@ -573,16 +726,17 @@ export const STARMAP_SYSTEMS: Record<SystemName, { name: string; starColor: stri
         name: 'Pyro Gateway',
         system: 'Nyx',
         type: 'gateway',
-        orbitRadius: 250,
-        realGm: 29.0,
-        realAU: 0.19,
-        angle: 5.6,
+        orbitRadius: 215,
+        realGm: 24.00,
+        realAU: 0.16,
+        angle: 2.0944,
+        coordsM: EXACT_COORDS_M.pyro_gateway_nyx,
         color: '#a855f7',
         size: 9,
         security: 'Lawless',
         faction: 'Inter-System Jump Point',
         cargoElevator: 'external',
-        description: 'Inter-system jump point linking Nyx to the volatile Pyro system (0.19 AU / 29.0 Gm est.), equipped with External & Internal Cargo Elevators.',
+        description: 'Inter-system jump point linking Nyx to the volatile Pyro system (0.16 AU / 24.00 Gm, LIVE dump 2026-11), equipped with External & Internal Cargo Elevators.',
       },
       {
         id: 'stanton_gateway_nyx',
@@ -621,17 +775,84 @@ export const STARMAP_SYSTEMS: Record<SystemName, { name: string; starColor: stri
         name: 'Castra Gateway',
         system: 'Nyx',
         type: 'gateway',
-        orbitRadius: 295,
-        realGm: 36.2,
-        realAU: 0.24,
-        angle: 2.45,
+        orbitRadius: 230,
+        realGm: 27.00,
+        realAU: 0.18,
+        angle: -2.0944,
+        coordsM: EXACT_COORDS_M.castra_gateway_nyx,
         color: '#a855f7',
         size: 8,
         security: 'Lawless',
         faction: 'Inter-System Jump Point',
         cargoElevator: 'internal',
-        description: 'Outer jump gate linking Nyx with the Castra system (0.24 AU / 36.2 Gm est.) — Internal Cargo Elevator ONLY.',
+        description: 'Outer jump gate linking Nyx with the Castra system (0.18 AU / 27.00 Gm, LIVE dump 2026-11) — Internal Cargo Elevator ONLY.',
       },
     ],
+  },
+};
+
+export const STARMAP_SYSTEMS: Record<SystemName, { name: string; starColor: string; description: string; nodes: MapNode[] }> = {
+  Stanton: {
+    ...RAW_STARMAP_SYSTEMS.Stanton,
+    nodes: appendLagrangeNodes('Stanton', RAW_STARMAP_SYSTEMS.Stanton.nodes.map((n) => {
+      const keyMap: Record<string, string> = { hurston: 'I', crusader: 'II', arccorp: 'III', microtech: 'IV' };
+      const vgCoords = keyMap[n.id] ? getVerseGuideBodyCoords('STANTON', keyMap[n.id]) : undefined;
+      return vgCoords ? { ...n, coordsM: vgCoords } : n;
+    }), [
+      // Hurston (Stanton I) Lagrange Stations
+      { parentId: 'hurston', point: 'L1', id: 'hur_l1', name: 'HUR-L1 Green Glade', faction: 'Lawful', security: 'Medium', cargoElevator: 'internal', description: 'Hurston Lagrange 1 refinery station — Internal Cargo Elevator ONLY.' },
+      { parentId: 'hurston', point: 'L2', id: 'hur_l2', name: 'HUR-L2 Faithful Dream', faction: 'Lawful', security: 'Medium', cargoElevator: 'internal', description: 'Hurston Lagrange 2 rest stop — Internal Cargo Elevator ONLY.' },
+      { parentId: 'hurston', point: 'L3', id: 'hur_l3', name: 'HUR-L3 Thundering Express', faction: 'Lawful', security: 'Medium', cargoElevator: 'internal', description: 'Hurston Lagrange 3 trade corridor station — Internal Cargo Elevator ONLY.' },
+      { parentId: 'hurston', point: 'L4', id: 'hur_l4', name: 'HUR-L4 Melodic Fields', faction: 'Lawful', security: 'Medium', cargoElevator: 'internal', description: 'Hurston Lagrange 4 asteroid perimeter station — Internal Cargo Elevator ONLY.' },
+      { parentId: 'hurston', point: 'L5', id: 'hur_l5', name: 'HUR-L5 High Course', faction: 'Lawful', security: 'Medium', cargoElevator: 'internal', description: 'Hurston Lagrange 5 outer perimeter rest stop — Internal Cargo Elevator ONLY.' },
+      // Crusader (Stanton II) Lagrange Stations
+      { parentId: 'crusader', point: 'L1', id: 'cru_l1', name: 'CRU-L1 Ambitious Dream', faction: 'Lawful', security: 'Medium', cargoElevator: 'internal', description: 'Crusader Lagrange 1 refinery station — Internal Cargo Elevator ONLY.' },
+      { parentId: 'crusader', point: 'L4', id: 'cru_l4', name: 'CRU-L4 Shallow Fields', faction: 'Lawful', security: 'Medium', cargoElevator: 'internal', description: 'Crusader Lagrange 4 asteroid mining station — Internal Cargo Elevator ONLY.' },
+      { parentId: 'crusader', point: 'L5', id: 'cru_l5', name: 'CRU-L5 Beautiful Glen', faction: 'Lawful', security: 'Medium', cargoElevator: 'internal', description: 'Crusader Lagrange 5 refueling stop — Internal Cargo Elevator ONLY.' },
+      // ArcCorp (Stanton III) Lagrange Stations
+      { parentId: 'arccorp', point: 'L1', id: 'arc_l1', name: 'ARC-L1 Wide Forest', faction: 'Lawful', security: 'Medium', cargoElevator: 'internal', description: 'ArcCorp Lagrange 1 heavy refinery — Internal Cargo Elevator ONLY.' },
+      { parentId: 'arccorp', point: 'L2', id: 'arc_l2', name: 'ARC-L2 Lively Pathway', faction: 'Lawful', security: 'Medium', cargoElevator: 'internal', description: 'ArcCorp Lagrange 2 rest stop — Internal Cargo Elevator ONLY.' },
+      { parentId: 'arccorp', point: 'L3', id: 'arc_l3', name: 'ARC-L3 Modern Express', faction: 'Lawful', security: 'Medium', cargoElevator: 'internal', description: 'ArcCorp Lagrange 3 transit corridor station (-160° exact in-game offset) — Internal Cargo Elevator ONLY.' },
+      { parentId: 'arccorp', point: 'L4', id: 'arc_l4', name: 'ARC-L4 Faint Glen', faction: 'Lawful', security: 'Medium', cargoElevator: 'internal', description: 'ArcCorp Lagrange 4 refueling stop — Internal Cargo Elevator ONLY.' },
+      { parentId: 'arccorp', point: 'L5', id: 'arc_l5', name: 'ARC-L5 Yellow Core', faction: 'Lawful', security: 'Medium', cargoElevator: 'internal', description: 'ArcCorp Lagrange 5 logistics station — Internal Cargo Elevator ONLY.' },
+      // microTech (Stanton IV) Lagrange Stations
+      { parentId: 'microtech', point: 'L1', id: 'mic_l1', name: 'MIC-L1 Shallow Frontier', faction: 'Lawful', security: 'High', cargoElevator: 'internal', description: 'microTech Lagrange 1 refinery — Internal Cargo Elevator ONLY.' },
+      { parentId: 'microtech', point: 'L2', id: 'mic_l2', name: 'MIC-L2 Long Forest', faction: 'Lawful', security: 'High', cargoElevator: 'internal', description: 'microTech Lagrange 2 rest stop — Internal Cargo Elevator ONLY.' },
+      { parentId: 'microtech', point: 'L3', id: 'mic_l3', name: 'MIC-L3 Endless Odyssey', faction: 'Lawful', security: 'High', cargoElevator: 'internal', description: 'microTech Lagrange 3 orbital rest stop — Internal Cargo Elevator ONLY.' },
+      { parentId: 'microtech', point: 'L4', id: 'mic_l4', name: 'MIC-L4 Red Crossroads', faction: 'Lawful', security: 'High', cargoElevator: 'internal', description: 'microTech Lagrange 4 refueling platform — Internal Cargo Elevator ONLY.' },
+      { parentId: 'microtech', point: 'L5', id: 'mic_l5', name: 'MIC-L5 Modern Icarus', faction: 'Lawful', security: 'High', cargoElevator: 'internal', description: 'microTech Lagrange 5 outer edge station — Internal Cargo Elevator ONLY.' },
+    ]),
+  },
+  Pyro: {
+    ...RAW_STARMAP_SYSTEMS.Pyro,
+    nodes: appendLagrangeNodes('Pyro', RAW_STARMAP_SYSTEMS.Pyro.nodes.map((n) => {
+      const keyMap: Record<string, string> = { pyro_i: 'I', monox: 'II', bloom: 'III', pyro_iv: 'IV', pyro_v: 'V', terminus: 'VI' };
+      const vgCoords = keyMap[n.id] ? getVerseGuideBodyCoords('PYRO', keyMap[n.id]) : undefined;
+      return vgCoords ? { ...n, coordsM: vgCoords } : n;
+    }), [
+      // Monox (Pyro II) — Checkmate is at PYR2-L4 (+50° exact in-game offset)
+      { parentId: 'monox', point: 'L4', id: 'checkmate', name: 'Checkmate Station', faction: 'Headhunters', security: 'Lawless', cargoElevator: 'external', description: 'Major station at Monox (Pyro II) L4 Lagrange point (+50° exact) with External & Internal Cargo Elevators.' },
+      // Bloom (Pyro III) Lagrange Stations
+      { parentId: 'bloom', point: 'L1', id: 'starlight_bloom', name: 'Starlight Service Station', faction: 'Independent', security: 'Lawless', cargoElevator: 'internal', description: 'Refueling waypoint at Bloom (Pyro III) L1 (~1.8 Gm from Orbituary).' },
+      { parentId: 'bloom', point: 'L3', id: 'patch_city', name: 'Patch City', faction: 'Independent', security: 'Lawless', cargoElevator: 'internal', description: 'Modular freeport at Bloom (Pyro III) L3 (~35.5 Gm opposite Bloom).' },
+      // Pyro V Lagrange Stations
+      { parentId: 'pyro_v', point: 'L2', id: 'gaslight', name: 'Gaslight', faction: 'Independent', security: 'Lawless', cargoElevator: 'external', description: 'Atmospheric gas refinery at Pyro V L2 with External & Internal Cargo Elevators.' },
+      { parentId: 'pyro_v', point: 'L4', id: 'rods_v', name: "Rod's Fuel 'N Supplies", faction: 'Independent', security: 'Lawless', cargoElevator: 'internal', description: 'Refueling waypoint at Pyro V L4.' },
+      { parentId: 'pyro_v', point: 'L5', id: 'rats_nest_v', name: "Rat's Nest", faction: 'XenoThreat', security: 'Lawless', cargoElevator: 'internal', description: 'Fortified pirate bastion at Pyro V L5.' },
+      // Terminus (Pyro VI) Lagrange Stations
+      { parentId: 'terminus', point: 'L3', id: 'endgame', name: 'Endgame', faction: 'Independent', security: 'Lawless', cargoElevator: 'internal', description: 'Remote frontier station at Terminus (Pyro VI) L3 (~136.5 Gm from Ruin Station).' },
+      { parentId: 'terminus', point: 'L4', id: 'dudley_daughters', name: 'Dudley & Daughters', faction: 'Independent', security: 'Lawless', cargoElevator: 'internal', description: 'Frontier depot and repair docks at Terminus (Pyro VI) L4 (~78.4 Gm from Ruin Station).' },
+      { parentId: 'terminus', point: 'L5', id: 'megumi', name: 'Megumi Refueling', faction: 'Independent', security: 'Lawless', cargoElevator: 'external', description: 'Lagrange refueling outpost at Terminus (Pyro VI) L5 (~78.4 Gm from Ruin Station) with External & Internal Cargo Elevators.' },
+    ]),
+  },
+  Nyx: {
+    ...RAW_STARMAP_SYSTEMS.Nyx,
+    nodes: RAW_STARMAP_SYSTEMS.Nyx.nodes.map((n) => {
+      if (n.id === 'nyx_i') {
+        const vgCoords = getVerseGuideBodyCoords('NYX', 'I');
+        return vgCoords ? { ...n, coordsM: vgCoords } : n;
+      }
+      return n;
+    }),
   },
 };

@@ -17,12 +17,66 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: 'v1.9.36',
+    date: 'Release 1.9.36',
+    title: 'Bundled VerseGuide bodies.json & Exact Live-Dump Station/Gateway Coordinates',
+    summary:
+      'Pulled live VerseGuide desktop/bodies.json (2026-11-14) into src/data/bodies.json and applied exact game-file coordinates for all 27 Lagrange stations, Stanton/Pyro/Nyx jump gateways, and Nyx II/III. Fixed non-ideal orbital offsets (Checkmate +50°, ARC-L3 -160°) and 6 Stanton station names. Rollback checkpoint: v1.9.35.',
+    isLatest: true,
+    entries: [
+      {
+        category: 'feature',
+        title: 'Bundled Live VerseGuide bodies.json',
+        description:
+          'Added src/data/bodies.json (11 KB, version 2026-11-14T06:50:55.679Z) directly from VerseGuide’s public Storage feed with PolyForm Noncommercial 1.0.0 attribution, wiring Stanton, Pyro, and Nyx I planet coordinates straight from the JSON.',
+      },
+      {
+        category: 'fix',
+        title: 'Exact Coordinates for Lagrange Stations, Gateways & Nyx II/III',
+        description:
+          'Applied exact meter vectors for all 18 Stanton Lagrange stations (catching ARC-L3 at -160° and ARC-L* z = +8,077 m), all 9 Pyro Lagrange stations (catching Checkmate at +50° — Checkmate ↔ Gaslight now 48.4 GM vs real 48.38 GM, Ruin ↔ Endgame 136.5 GM vs real 136.49 GM), Stanton’s Pyro/Terra/Magnus Gateways, Pyro’s Nyx Gateway, Nyx II/III (Nyx II corrected from 22.1 GM to 10.50 GM), and Nyx’s Pyro/Castra Gateways.',
+      },
+      {
+        category: 'fix',
+        title: 'Corrected 6 Stanton Lagrange Station Names',
+        description:
+          'Updated starmapData.ts and commoditiesData.ts to match live Star Citizen names: HUR-L3 Thundering Express, HUR-L5 High Course, ARC-L2 Lively Pathway, ARC-L3 Modern Express, MIC-L3 Endless Odyssey, and MIC-L5 Modern Icarus.',
+      },
+    ],
+  },
+  {
+    version: 'v1.9.35',
+    date: 'Release 1.9.35',
+    title: 'Accurate Lagrange Station Coordinates & Unified 3D Distance Math',
+    summary:
+      'Promoted all 27 Stanton and Pyro Lagrange stations to top-level orbital MapNodes with computed 3D coordsM positions, fixed Checkmate Station to Monox (PYR2-L4), and unified NavMap distance calculations with exact 3D Euclidean math. Rollback checkpoint: v1.9.34.',
+    entries: [
+      {
+        category: 'fix',
+        title: 'Promoted 27 Lagrange Stations to Top-Level Orbital Nodes',
+        description:
+          'Moved 18 Stanton (HUR-L1..L5, CRU-L1/L4/L5, ARC-L1..L5, MIC-L1..L5) and 9 Pyro Lagrange stations (Checkmate at PYR2-L4, Starlight PYR3-L1, Patch City PYR3-L3, Gaslight PYR5-L2, Rod’s Fuel PYR5-L4, Rat’s Nest PYR5-L5, Endgame PYR6-L3, Dudley & Daughters PYR6-L4, Megumi Refueling PYR6-L5) out of parent planet subStations with computed prograde coordsM (Ruin ↔ Endgame now 136.6 GM instead of 0.2 GM).',
+      },
+      {
+        category: 'fix',
+        title: 'Unified 3D Euclidean Distance Calculation & Node Matching',
+        description:
+          'Updated NavMap getGmDistance to delegate to getDistanceGmBetweenNodes (preserving calibrated QT leg priority), removed Tier 4 heuristics that collapsed Lagrange stations onto parent planets, added shorthand Lagrange code matching, and protected Dudley Outpost from matching Dudley & Daughters.',
+      },
+      {
+        category: 'ui',
+        title: 'Cleaner Starmap Orbital Rings & Lagrange Labels',
+        description:
+          'Hidden duplicate orbit rings for promoted Lagrange stations and softened idle Lagrange node labels in the Starmap SVG, highlighting them cleanly on hover, selection, ship position, or active route waypoints.',
+      },
+    ],
+  },
+  {
     version: 'v1.9.34',
     date: 'Release 1.9.34',
     title: 'Reordered Sidebar Tabs',
     summary:
       'Updated sidebar navigation order to Hauling, Map, Ship, Guide, Trading, Changelogs so active workflow tabs are grouped together at the top. Rollback checkpoint: v1.9.33.',
-    isLatest: true,
     entries: [
       {
         category: 'ui',

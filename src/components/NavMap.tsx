@@ -11,7 +11,7 @@ import {
 } from '../types';
 import { STARMAP_SYSTEMS } from '../data/starmapData';
 import { getCargoElevatorType, getCargoElevatorLabel, getCargoElevatorTooltip, findLocationEntry } from '../data/commoditiesData';
-import { getDistanceGmFromCoordToNode } from '../utils/showLocationParser';
+import { getDistanceGmFromCoordToNode, getDistanceGmBetweenNodes } from '../utils/showLocationParser';
 import { makeLegCacheKey } from '../utils/telemetryMapper';
 import {
   SHIPS_PRESETS,
@@ -175,17 +175,60 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
     if (!locName) return systemData.nodes[0];
     const lower = locName.toLowerCase().trim();
 
-    // Tier 1: Direct match in primary nodes
-    const directPrimary = systemData.nodes.find(
-      (n) => lower.includes(n.name.toLowerCase()) || n.name.toLowerCase().includes(lower)
+    // Tier 1a: Exact match on primary node name or id
+    const exactPrimary = systemData.nodes.find(
+      (n) => n.name.toLowerCase() === lower || n.id.toLowerCase() === lower
     );
-    if (directPrimary) return directPrimary;
+    if (exactPrimary) return exactPrimary;
 
-    // Tier 2: Direct match in subStations
+    // Tier 1b: Exact match on subStation name or id
+    const exactSub = systemData.nodes.find(
+      (n) => n.subStations?.some((s) => s.name.toLowerCase() === lower || s.id.toLowerCase() === lower)
+    );
+    if (exactSub) return exactSub;
+
+    // Tier 1c: Primary node full name contained in input (longest name first)
+    const primaryContained = [...systemData.nodes]
+      .sort((a, b) => b.name.length - a.name.length)
+      .find((n) => lower.includes(n.name.toLowerCase()));
+    if (primaryContained) return primaryContained;
+
+    // Tier 1d: Explicit Lagrange station codes and shorthand aliases
+    const stantonLagrangeMatch = lower.match(/\b(hur|cru|arc|mic)[-\s]?l([1-5])\b/);
+    if (stantonLagrangeMatch) {
+      const targetId = `${stantonLagrangeMatch[1]}_l${stantonLagrangeMatch[2]}`;
+      const lgNode = systemData.nodes.find((n) => n.id === targetId);
+      if (lgNode) return lgNode;
+    }
+
+    const pyroLagrangeAliases: Array<[RegExp, string]> = [
+      [/\b(checkmate|pyr2[-\s]?l4|pyro\s+(?:ii|2)[-\s]?l4)\b/, 'checkmate'],
+      [/\b(starlight|pyr3[-\s]?l1|pyro\s+(?:iii|3)[-\s]?l1)\b/, 'starlight_bloom'],
+      [/\b(patch\s+city|patch|pyr3[-\s]?l3|pyro\s+(?:iii|3)[-\s]?l3)\b/, 'patch_city'],
+      [/\b(gaslight|pyr5[-\s]?l2|pyro\s+(?:v|5)[-\s]?l2)\b/, 'gaslight'],
+      [/\b(rod's|rods\s+fuel|rods|pyr5[-\s]?l4|pyro\s+(?:v|5)[-\s]?l4)\b/, 'rods_v'],
+      [/\b(rat's\s+nest|rats\s+nest|pyr5[-\s]?l5|pyro\s+(?:v|5)[-\s]?l5)\b/, 'rats_nest_v'],
+      [/\b(endgame|pyr6[-\s]?l3|pyro\s+(?:vi|6)[-\s]?l3)\b/, 'endgame'],
+      [/\b(dudley\s*(?:&|and)\s*daughters|pyr6[-\s]?l4|pyro\s+(?:vi|6)[-\s]?l4)\b/, 'dudley_daughters'],
+      [/\b(megumi|pyr6[-\s]?l5|pyro\s+(?:vi|6)[-\s]?l5)\b/, 'megumi'],
+    ];
+    for (const [pattern, targetId] of pyroLagrangeAliases) {
+      if (pattern.test(lower)) {
+        const lgNode = systemData.nodes.find((n) => n.id === targetId);
+        if (lgNode) return lgNode;
+      }
+    }
+
+    // Tier 2a: Direct substring match in subStations (checked before reverse primary match
+    // so e.g. "Dudley Outpost" resolves to Terminus instead of "Dudley & Daughters")
     const directSub = systemData.nodes.find(
       (n) => n.subStations?.some((s) => lower.includes(s.name.toLowerCase()) || s.name.toLowerCase().includes(lower))
     );
     if (directSub) return directSub;
+
+    // Tier 2b: Reverse substring match in primary nodes (for partial names like "Monox", "Bloom", "Terminus")
+    const reversePrimary = systemData.nodes.find((n) => n.name.toLowerCase().includes(lower));
+    if (reversePrimary) return reversePrimary;
 
     // Tier 3: O(1) cross-reference via indexed location database
     const known = findLocationEntry(locName);
@@ -197,39 +240,40 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
       if (planetNode) return planetNode;
     }
 
-    // Tier 4: Keyword orbital heuristics for Stanton, Pyro, and Nyx
+    // Tier 4: Keyword planetary/moon heuristics for Stanton, Pyro, and Nyx
+    // (Lagrange stations are resolved above and never collapse onto parent planets.)
     // Stanton
-    if (lower.includes('hurston') || lower.includes('everus') || lower.includes('lorville') || lower.includes('hdms') || lower.includes('hur-l')) {
+    if (lower.includes('hurston') || lower.includes('everus') || lower.includes('lorville') || lower.includes('hdms')) {
       const hNode = systemData.nodes.find((n) => n.id === 'hurston');
       if (hNode) return hNode;
     }
-    if (lower.includes('crusader') || lower.includes('seraphim') || lower.includes('orison') || lower.includes('grim hex') || lower.includes('brio') || lower.includes('cru-l') || lower.includes('daymar') || lower.includes('cellin') || lower.includes('yela')) {
+    if (lower.includes('crusader') || lower.includes('seraphim') || lower.includes('orison') || lower.includes('grim hex') || lower.includes('brio') || lower.includes('daymar') || lower.includes('cellin') || lower.includes('yela')) {
       const cNode = systemData.nodes.find((n) => n.id === 'crusader');
       if (cNode) return cNode;
     }
-    if (lower.includes('arccorp') || lower.includes('baijini') || lower.includes('area18') || lower.includes('wala') || lower.includes('lyria') || lower.includes('arc-l')) {
+    if (lower.includes('arccorp') || lower.includes('baijini') || lower.includes('area18') || lower.includes('wala') || lower.includes('lyria')) {
       const aNode = systemData.nodes.find((n) => n.id === 'arccorp');
       if (aNode) return aNode;
     }
-    if (lower.includes('microtech') || lower.includes('tressler') || lower.includes('new babbage') || lower.includes('rayari') || lower.includes('calliope') || lower.includes('clio') || lower.includes('euterpe') || lower.includes('mic-l')) {
+    if (lower.includes('microtech') || lower.includes('tressler') || lower.includes('new babbage') || lower.includes('rayari') || lower.includes('calliope') || lower.includes('clio') || lower.includes('euterpe')) {
       const mNode = systemData.nodes.find((n) => n.id === 'microtech');
       if (mNode) return mNode;
     }
 
     // Pyro
-    if (lower.includes('terminus') || lower.includes('endgame') || lower.includes('ruin') || lower.includes('dudley') || lower.includes('megumi')) {
+    if (lower.includes('terminus') || lower.includes('ruin')) {
       const termNode = systemData.nodes.find((n) => n.id === 'terminus' || n.name.toLowerCase().includes('terminus'));
       if (termNode) return termNode;
     }
-    if (lower.includes('bloom') || lower.includes('orbituary') || lower.includes('patch') || lower.includes('starlight')) {
+    if (lower.includes('bloom') || lower.includes('orbituary')) {
       const bloomNode = systemData.nodes.find((n) => n.id === 'bloom' || n.name.toLowerCase().includes('bloom'));
       if (bloomNode) return bloomNode;
     }
-    if (lower.includes('monox') || lower.includes('checkmate')) {
+    if (lower.includes('monox')) {
       const monoxNode = systemData.nodes.find((n) => n.id === 'monox' || n.name.toLowerCase().includes('monox'));
       if (monoxNode) return monoxNode;
     }
-    if (lower.includes('gaslight') || lower.includes("rat's nest") || lower.includes('rats nest') || lower.includes('rod') || lower.includes('pyro v') || lower.includes('ignis') || lower.includes('vatra') || lower.includes('adir') || lower.includes('fairo') || lower.includes('fuego') || lower.includes('vuur')) {
+    if (lower.includes('pyro v') || lower.includes('ignis') || lower.includes('vatra') || lower.includes('adir') || lower.includes('fairo') || lower.includes('fuego') || lower.includes('vuur')) {
       const pyroVNode = systemData.nodes.find((n) => n.id === 'pyro_v' || n.name.toLowerCase().includes('pyro v'));
       if (pyroVNode) return pyroVNode;
     }
@@ -447,14 +491,22 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
     const hasPyro = truckContracts.some(
       (c) =>
         c.system === 'Pyro' ||
-        c.payloads.some((p) =>
-          (p.origin + (p.destination || '')).toLowerCase().includes('ruin') ||
-          (p.origin + (p.destination || '')).toLowerCase().includes('starlight') ||
-          (p.origin + (p.destination || '')).toLowerCase().includes('gaslight') ||
-          (p.origin + (p.destination || '')).toLowerCase().includes('orbituary') ||
-          (p.origin + (p.destination || '')).toLowerCase().includes('endgame') ||
-          (p.origin + (p.destination || '')).toLowerCase().includes('patch')
-        )
+        c.payloads.some((p) => {
+          const combined = (p.origin + (p.destination || '')).toLowerCase();
+          return (
+            combined.includes('ruin') ||
+            combined.includes('starlight') ||
+            combined.includes('gaslight') ||
+            combined.includes('orbituary') ||
+            combined.includes('endgame') ||
+            combined.includes('patch') ||
+            combined.includes('checkmate') ||
+            combined.includes('megumi') ||
+            combined.includes('dudley & daughters') ||
+            combined.includes("rat's nest") ||
+            combined.includes("rod's")
+          );
+        })
     );
     if (hasPyro) {
       setSelectedSystem('Pyro');
@@ -465,7 +517,7 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
   const centerX = 360;
   const centerY = 270;
 
-  // Helper to compute real VerseGuide GM distance (preferring calibrated QT legs when available)
+  // Helper to compute exact 3D Euclidean GM distance (preferring calibrated QT legs when available)
   const getGmDistance = useCallback(
     (n1?: MapNode, n2?: MapNode, loc1Name?: string, loc2Name?: string): number => {
       if (!n1 || !n2) return 0;
@@ -473,12 +525,7 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
         const hit = calibratedLegs[makeLegCacheKey(loc1Name, loc2Name)];
         if (hit && hit.distanceGm > 0) return hit.distanceGm;
       }
-      if (n1.id === n2.id) return 0.2;
-      const r1 = n1.realGm;
-      const r2 = n2.realGm;
-      const deltaAngle = Math.abs(n2.angle - n1.angle);
-      const dist = Math.sqrt(r1 * r1 + r2 * r2 - 2 * r1 * r2 * Math.cos(deltaAngle));
-      return Math.round(dist * 10) / 10;
+      return getDistanceGmBetweenNodes(n1, n2);
     },
     [calibratedLegs]
   );
@@ -2311,8 +2358,10 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
                 })}
               </g>
 
-              {/* Orbit rings (3D projected ellipses) */}
-              {currentSystemData.nodes.map((node) => {
+              {/* Orbit rings (3D projected ellipses; skip Lagrange stations to avoid clutter) */}
+              {currentSystemData.nodes
+                .filter((node) => !(node.type === 'station' && Boolean(node.parentPlanet)))
+                .map((node) => {
                 const segments = 48;
                 const dParts: string[] = [];
                 for (let s = 0; s < segments; s++) {
@@ -2484,6 +2533,13 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
                   const hasNextTarget = nodeWaypoints.some((w) => w.isNextTarget);
                   const isAllCompleted = nodeWaypoints.length > 0 && nodeWaypoints.every((w) => w.completed);
                   const isGateway = node.type === 'gateway';
+                  const isLagrange = node.type === 'station' && Boolean(node.parentPlanet);
+                  const isFocused =
+                    hoveredNode?.id === node.id ||
+                    selectedNode?.id === node.id ||
+                    Boolean(activeStop) ||
+                    shipNode?.id === node.id ||
+                    hasNextTarget;
 
                   return (
                     <g
@@ -2624,6 +2680,10 @@ export const NavMap: React.FC<NavMapProps> = React.memo(({
                             ? 'text-[10px] font-semibold fill-purple-300'
                             : hasNextTarget
                             ? 'text-[12px] font-bold fill-teal-200'
+                            : isLagrange
+                            ? isFocused
+                              ? 'text-[10px] font-bold fill-slate-100'
+                              : 'text-[8px] font-medium fill-slate-400'
                             : 'text-[11px] font-bold fill-slate-200'
                         }`}
                       >
